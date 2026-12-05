@@ -1,6 +1,6 @@
 """
 펀더멘털 데이터 수집 배치 프로그램
-네이버 금융에서 PER, PBR, ROE, 부채비율 등을 수집하여 DB에 저장
+네이버 증권 JSON API에서 PER, PBR, ROE, 부채비율 등을 수집하여 DB에 저장
 
 사용법:
   python fundamental_collector.py --daily         # 일일 배치 (300종목) - 주 1회 실행 권장
@@ -9,9 +9,11 @@
 """
 import sys
 import os
+import re
+import calendar
 import time
 import argparse
-from datetime import datetime
+from datetime import date, datetime
 from typing import Dict, List, Optional
 import logging
 
@@ -20,14 +22,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'analyze'))
 
 from data_fetcher import DataFetcher
 from db_manager import DBManager
+from stock_universe import fetch_top_stocks
 
 try:
     import yaml
     import requests
-    from bs4 import BeautifulSoup
 except ImportError as e:
     print(f"❌ 필수 패키지가 없습니다: {e}")
-    print("💡 설치: pip install PyYAML requests beautifulsoup4")
+    print("💡 설치: pip install PyYAML requests")
     sys.exit(1)
 
 
@@ -76,7 +78,7 @@ class FundamentalCollector:
         Args:
             max_stocks: 수집할 최대 종목 수 (None이면 전체)
             test_mode: 테스트 모드 (True면 5종목)
-            historical_mode: 과거 데이터 수집 모드 (True면 8분기 데이터 수집)
+            historical_mode: 과거 데이터 수집 모드 (True면 연간·분기 데이터 수집)
         """
         # 로거 설정
         self.setup_logger()
@@ -87,7 +89,7 @@ class FundamentalCollector:
         # 테스트 모드 설정
         if test_mode:
             self.max_stocks = 5
-            mode_msg = "과거 8분기 데이터" if historical_mode else "당일 데이터"
+            mode_msg = "과거 연간·분기 데이터" if historical_mode else "당일 데이터"
             self.logger.info(f"🧪 테스트 모드 활성화: 5종목만 수집 ({mode_msg})")
         else:
             self.max_stocks = max_stocks
@@ -147,47 +149,12 @@ class FundamentalCollector:
         self.logger.info(f"📊 시가총액 상위 {max_stocks}개 종목 조회 시작...")
         
         try:
-            # DataFetcher의 메서드 활용
-            all_stocks = {}
-            exclude_keywords = ["KODEX", "TIGER", "PLUS", "ACE", "ETF", "ETN", "리츠", "우", "스팩", "커버드"]
+            exclude_keywords = ["KODEX", "TIGER", "PLUS", "ACE", "ETF", "ETN", "리츠", "스팩", "커버드"]
             
-            import requests
-            from bs4 import BeautifulSoup
-            
-            # 코스피(sosok=0)와 코스닥(sosok=1) 모두 수집
-            for market_type in [0, 1]:
-                market_name = "코스피" if market_type == 0 else "코스닥"
-                self.logger.info(f"  📋 {market_name} 종목 수집 중...")
-                
-                for page in range(1, 15):
-                    url = f"https://finance.naver.com/sise/sise_market_sum.nhn?sosok={market_type}&page={page}"
-                    headers = {"User-Agent": "Mozilla/5.0"}
-                    
-                    response = requests.get(url, headers=headers, timeout=10)
-                    soup = BeautifulSoup(response.text, "html.parser")
-                    rows = soup.select("table.type_2 tr")
-                    
-                    for row in rows:
-                        link = row.select_one("a.tltle")
-                        if link:
-                            name = link.text.strip()
-                            href = link["href"]
-                            code = href.split("=")[-1]
-                            
-                            # 제외 키워드 체크
-                            if any(keyword in name for keyword in exclude_keywords):
-                                continue
-                            
-                            all_stocks[code] = name
-                    
-                    time.sleep(0.3)
-                    
-                    # 충분히 수집했으면 중단
-                    if len(all_stocks) >= max_stocks * 2:
-                        break
-            
-            # 상위 N개만 선택 (딕셔너리는 삽입 순서 유지)
-            result = dict(list(all_stocks.items())[:max_stocks])
+            # 시가총액 상위 종목 (코스피+코스닥 통합)
+            stocks = fetch_top_stocks(max_stocks, exclude_keywords)
+            self.market_caps = {s['code']: s['market_cap'] for s in stocks}
+            result = {s['code']: s['name'] for s in stocks}
             
             self.logger.info(f"✅ {len(result)}개 종목 조회 완료")
             return result
@@ -196,200 +163,117 @@ class FundamentalCollector:
             self.logger.error(f"❌ 종목 리스트 조회 실패: {e}")
             return {}
     
+    def _fetch_json(self, stock_code: str, path: str) -> Dict:
+        """네이버 증권 JSON API 호출 (일시적 오류는 재시도)"""
+        url = f"https://m.stock.naver.com/api/stock/{stock_code}/{path}"
+        retry_count = self.batch_config.get('retry_count', 3)
+        for attempt in range(1, retry_count + 1):
+            try:
+                response = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
+                response.raise_for_status()
+                return response.json()
+            except (requests.RequestException, ValueError):
+                if attempt >= retry_count:
+                    raise
+                time.sleep(attempt)
+    
+    def _fetch_finance(self, stock_code: str, period_type: str) -> Dict[date, Dict]:
+        """재무 지표 조회 (period_type: 'annual' 또는 'quarter')
+        
+        Returns:
+            Dict: {결산월 말일: {per, pbr, roe, debt_ratio}} - 추정치(컨센서스)는 제외
+        """
+        info = self._fetch_json(stock_code, f"finance/{period_type}").get("financeInfo") or {}
+        rows = {row["title"]: row["columns"] for row in info.get("rowList") or []}
+        labels = {"per": "PER", "pbr": "PBR", "roe": "ROE", "debt_ratio": "부채비율"}
+        
+        result = {}
+        for column in info.get("trTitleList") or []:
+            if column.get("isConsensus") != "N":
+                continue
+            key = column["key"]  # "202512" 형식
+            year, month = int(key[:4]), int(key[4:6])
+            period_end = date(year, month, calendar.monthrange(year, month)[1])
+            values = {
+                field: self._extract_float((rows.get(label, {}).get(key) or {}).get("value"))
+                for field, label in labels.items()
+            }
+            if any(v is not None for v in values.values()):
+                result[period_end] = values
+        return result
+    
     def collect_fundamental_data(self, stock_code: str, stock_name: str) -> Optional[Dict]:
-        """네이버 금융에서 펀더멘털 데이터 크롤링"""
+        """당일 시점 펀더멘털 데이터 수집
+        
+        PER, PBR: 네이버 증권의 현재 값
+        ROE, 부채비율: 가장 최근 확정 연간 실적
+        """
         try:
-            url = f"https://finance.naver.com/item/main.nhn?code={stock_code}"
-            headers = {"User-Agent": "Mozilla/5.0"}
+            summary = self._fetch_json(stock_code, "integration")
+            infos = {i["code"]: i.get("value") for i in summary.get("totalInfos") or []}
             
-            response = requests.get(url, headers=headers, timeout=10)
-            response.raise_for_status()
-            soup = BeautifulSoup(response.text, "html.parser")
+            annual = self._fetch_finance(stock_code, "annual")
+            latest = annual[max(annual)] if annual else {}
             
-            def extract_number(label):
-                """특정 라벨의 숫자 추출"""
-                try:
-                    element = soup.find(string=lambda s: s and label in s)
-                    if not element:
-                        return None
-                    td = element.find_next("td")
-                    if not td:
-                        return None
-                    text = td.text.replace(",", "").replace("%", "").replace("배", "").strip()
-                    return float(text) if text else None
-                except:
-                    return None
-            
-            # 시가총액 추출 (별도 처리)
-            market_cap = None
-            try:
-                market_cap_elem = soup.select_one("em#_market_sum")
-                if market_cap_elem:
-                    market_cap_text = market_cap_elem.text.replace(",", "").strip()
-                    # "억" 단위로 표시되므로 100,000,000 곱해서 원 단위로 변환
-                    market_cap = int(float(market_cap_text) * 100000000) if market_cap_text else None
-            except:
-                pass
-            
-            # 상장주식수 추출
+            # 시가총액(원)은 종목 목록 값 사용, 상장주식수는 같은 시점 종가로 역산
+            market_cap = self.market_caps.get(stock_code) or None
             listed_shares = None
-            try:
-                shares_elem = soup.find(string=lambda s: s and "상장주식수" in s)
-                if shares_elem:
-                    td = shares_elem.find_next("td")
-                    if td:
-                        shares_text = td.text.replace(",", "").replace("주", "").strip()
-                        # "억주" 단위면 100,000,000 곱하기
-                        if "억" in td.text:
-                            listed_shares = int(float(shares_text) * 100000000)
-                        else:
-                            listed_shares = int(float(shares_text)) if shares_text else None
-            except:
-                pass
+            deals = summary.get("dealTrendInfos") or []
+            close_price = self._extract_float(deals[0].get("closePrice")) if deals else None
+            if market_cap and close_price:
+                listed_shares = round(market_cap / close_price)
             
             data = {
                 "stock_code": stock_code,
-                "trade_date": datetime.now().date(),
-                "per": extract_number("PER"),
-                "pbr": extract_number("PBR"),
-                "roe": extract_number("ROE"),
-                "debt_ratio": extract_number("부채비율"),
+                "trade_date": date.today(),
+                "per": self._extract_float(infos.get("per")),
+                "pbr": self._extract_float(infos.get("pbr")),
+                "roe": latest.get("roe"),
+                "debt_ratio": latest.get("debt_ratio"),
                 "market_cap": market_cap,
                 "listed_shares": listed_shares
             }
             
-            # 최소 하나의 데이터라도 있으면 반환
-            if any(v is not None for k, v in data.items() if k not in ['stock_code', 'trade_date']):
-                # 수집된 데이터 개수 확인
-                collected_count = sum(1 for k, v in data.items() 
-                                     if k not in ['stock_code', 'trade_date'] and v is not None)
-                self.logger.debug(f"  📊 {stock_name}: {collected_count}/6개 데이터 수집")
-                return data
-            else:
+            # 재무 지표가 하나도 없으면 저장하지 않음
+            if all(data[k] is None for k in ("per", "pbr", "roe", "debt_ratio")):
                 self.logger.warning(f"  ⚠️ {stock_name}: 데이터 없음")
                 return None
-                
+            return data
+            
         except Exception as e:
-            self.logger.error(f"❌ {stock_name}({stock_code}) 크롤링 실패: {e}")
+            self.logger.error(f"❌ {stock_name}({stock_code}) 조회 실패: {e}")
             return None
     
     def collect_historical_fundamental_data(self, stock_code: str, stock_name: str) -> List[Dict]:
-        """네이버 투자지표에서 과거 8분기 펀더멘털 데이터 수집
+        """과거 연간 및 분기 펀더멘털 데이터 수집
         
-        Args:
-            stock_code: 종목코드
-            stock_name: 종목명
-            
-        Returns:
-            List[Dict]: 분기별 펀더멘털 데이터 리스트
+        DB 키가 (종목코드, 날짜)이므로 결산월이 겹치면 연간 값을 저장합니다.
+        trade_date는 결산월 말일이며 공시일이 아닙니다.
         """
         try:
-            # 네이버 투자지표 페이지
-            url = f"https://finance.naver.com/item/main.nhn?code={stock_code}"
-            headers = {"User-Agent": "Mozilla/5.0"}
+            periods = self._fetch_finance(stock_code, "quarter")
+            periods.update(self._fetch_finance(stock_code, "annual"))
             
-            response = requests.get(url, headers=headers, timeout=10)
-            response.raise_for_status()
-            soup = BeautifulSoup(response.text, "html.parser")
-            
-            historical_data = []
-            
-            # 주요 투자지표 테이블 찾기
-            tables = soup.select("table.tb_type1")
-            
-            for table in tables:
-                # 테이블 헤더에서 날짜 추출 (예: 2024.12, 2024.09)
-                date_headers = table.select("thead th")
-                dates = []
-                
-                for th in date_headers:
-                    date_text = th.text.strip()
-                    # "2024.12" 형식 찾기
-                    if "." in date_text and len(date_text) <= 7:
-                        try:
-                            year, month = date_text.split(".")
-                            # 분기 종료일로 변환 (3,6,9,12월 말일)
-                            if month in ["03", "3"]:
-                                trade_date = f"{year}-03-31"
-                            elif month in ["06", "6"]:
-                                trade_date = f"{year}-06-30"
-                            elif month in ["09", "9"]:
-                                trade_date = f"{year}-09-30"
-                            elif month in ["12"]:
-                                trade_date = f"{year}-12-31"
-                            else:
-                                continue
-                            dates.append(trade_date)
-                        except:
-                            continue
-                
-                if not dates:
-                    continue
-                
-                # 각 행에서 데이터 추출
-                rows = table.select("tbody tr")
-                
-                per_values = []
-                pbr_values = []
-                roe_values = []
-                debt_values = []
-                
-                for row in rows:
-                    label_td = row.select_one("th")
-                    if not label_td:
-                        continue
-                    
-                    label = label_td.text.strip()
-                    value_tds = row.select("td")
-                    
-                    if "PER" in label and "PER" == label:
-                        per_values = [self._extract_float(td.text) for td in value_tds]
-                    elif "PBR" in label and "PBR" == label:
-                        pbr_values = [self._extract_float(td.text) for td in value_tds]
-                    elif "ROE" in label:
-                        roe_values = [self._extract_float(td.text) for td in value_tds]
-                    elif "부채비율" in label:
-                        debt_values = [self._extract_float(td.text) for td in value_tds]
-                
-                # 분기별 데이터 조합
-                for idx, trade_date in enumerate(dates):
-                    if idx >= 8:  # 최대 8분기
-                        break
-                    
-                    data = {
-                        "stock_code": stock_code,
-                        "trade_date": trade_date,
-                        "per": per_values[idx] if idx < len(per_values) else None,
-                        "pbr": pbr_values[idx] if idx < len(pbr_values) else None,
-                        "roe": roe_values[idx] if idx < len(roe_values) else None,
-                        "debt_ratio": debt_values[idx] if idx < len(debt_values) else None,
-                        "market_cap": None,  # 과거 시가총액은 별도 페이지 필요
-                        "listed_shares": None
-                    }
-                    
-                    # 최소 하나의 데이터라도 있으면 추가
-                    if any(v is not None for k, v in data.items() if k not in ['stock_code', 'trade_date', 'market_cap', 'listed_shares']):
-                        historical_data.append(data)
-            
-            if historical_data:
-                self.logger.debug(f"  📊 {stock_name}: {len(historical_data)}개 분기 데이터 수집")
-                return historical_data
-            else:
+            if not periods:
                 self.logger.warning(f"  ⚠️ {stock_name}: 과거 데이터 없음")
-                return []
-                
+            
+            return [
+                {"stock_code": stock_code, "trade_date": period_end, **values,
+                 "market_cap": None, "listed_shares": None}
+                for period_end, values in sorted(periods.items())
+            ]
+            
         except Exception as e:
             self.logger.error(f"❌ {stock_name}({stock_code}) 과거 데이터 수집 실패: {e}")
             return []
     
-    def _extract_float(self, text: str) -> Optional[float]:
-        """텍스트에서 숫자 추출"""
-        try:
-            cleaned = text.replace(",", "").replace("%", "").replace("배", "").strip()
-            if cleaned and cleaned != "N/A" and cleaned != "-":
-                return float(cleaned)
+    def _extract_float(self, text: Optional[str]) -> Optional[float]:
+        """"1,234.5배" 같은 문자열에서 숫자 추출 (없으면 None)"""
+        if not text:
             return None
-        except:
+        try:
+            return float(re.sub(r"[,%배원\s]", "", text))
+        except ValueError:
             return None
     
     def save_to_db(self, data: Dict) -> bool:
@@ -426,7 +310,7 @@ class FundamentalCollector:
         batch_id = 0
         
         try:
-            mode_name = "과거 8분기 데이터" if self.historical_mode else "당일 데이터"
+            mode_name = "과거 연간·분기 데이터" if self.historical_mode else "당일 데이터"
             self.logger.info("="*70)
             self.logger.info(f"🚀 펀더멘털 데이터 수집 배치 시작 ({mode_name})")
             self.logger.info("="*70)
@@ -462,7 +346,7 @@ class FundamentalCollector:
                     self.current_stock_name = stock_name
 
                     if self.historical_mode:
-                        # 과거 8분기 데이터 수집
+                        # 과거 연간·분기 데이터 수집
                         data_list = self.collect_historical_fundamental_data(stock_code, stock_name)
                         
                         if data_list:
@@ -503,7 +387,7 @@ class FundamentalCollector:
                         else:
                             self.stats['fail_stocks'] += 1
                     
-                    # 크롤링 간격 (네이버 서버 부하 방지)
+                    # API 호출 간격 (네이버 서버 부하 방지)
                     time.sleep(api_delay)
                     
                     # 진행상황 출력
@@ -517,6 +401,10 @@ class FundamentalCollector:
             
             # 결과 출력
             self.print_summary(start_time)
+            
+            # 한 종목도 저장하지 못하면 실패로 처리
+            if self.stats['success_stocks'] + self.stats['partial_stocks'] == 0:
+                raise Exception("수집에 성공한 종목이 없습니다")
             
             # 배치 종료 기록
             self.db_manager.end_batch(
@@ -576,13 +464,13 @@ def main():
   # 일일 배치 (300종목, 당일 데이터) - 주 1회 실행 권장
   python fundamental_collector.py --daily
 
-  # 과거 데이터 수집 (300종목, 8분기) - 초기 구축 시 1회만
+  # 과거 데이터 수집 (300종목, 연간·분기) - 초기 구축 시 1회만
   python fundamental_collector.py --historical --stocks 300
 
   # 테스트 모드 (5종목, 당일 데이터)
   python fundamental_collector.py --test
 
-  # 테스트 모드 (5종목, 8분기 데이터)
+  # 테스트 모드 (5종목, 연간·분기 데이터)
   python fundamental_collector.py --historical --test
 
   # 50종목만 수집
@@ -621,7 +509,7 @@ def main():
     parser.add_argument(
         '--historical',
         action='store_true',
-        help='과거 데이터 수집 모드 (8분기 데이터 수집, 초기 구축용)'
+        help='과거 데이터 수집 모드 (연간·분기 데이터 수집, 초기 구축용)'
     )
     
     args = parser.parse_args()
@@ -638,7 +526,7 @@ def main():
         
         # 설정 출력
         if args.historical:
-            mode_msg = "과거 8분기 데이터"
+            mode_msg = "과거 연간·분기 데이터"
             print(f"\n🕒 과거 데이터 수집 모드 ({mode_msg})")
             if args.test:
                 print("   - 종목 수: 5개 (테스트)")

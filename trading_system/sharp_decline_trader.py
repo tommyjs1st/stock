@@ -12,6 +12,12 @@ from datetime import datetime, timedelta, date
 from typing import Dict, List, Optional
 from pathlib import Path
 
+# 종목 목록 조회 모듈은 analyze 폴더와 공유
+import os
+import sys
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "analyze"))
+from stock_universe import fetch_market_stocks
+
 # 현재 디렉토리를 Python 경로에 추가
 current_dir = os.path.dirname(os.path.abspath(__file__))
 if current_dir not in sys.path:
@@ -182,65 +188,14 @@ class SharpDeclineTrader:
         """코스피 시가총액 상위 종목 조회 (제외 목록 제외)"""
         self.logger.info(f"📊 코스피 시가총액 상위 {top_n}개 종목 조회 시작...")
 
-        all_stocks = []
-        exclude_keywords = ["KODEX", "TIGER", "PLUS", "ACE", "ETF", "ETN", "리츠", "우", "스팩", "커버드"]
+        exclude_keywords = ["KODEX", "TIGER", "PLUS", "ACE", "ETF", "ETN", "리츠", "스팩", "커버드"]
 
         try:
-            import requests
-            from bs4 import BeautifulSoup
-
-            # 코스피만 수집 (sosok=0)
-            for page in range(1, 15):
-                url = f"https://finance.naver.com/sise/sise_market_sum.nhn?sosok=0&page={page}"
-                headers = {"User-Agent": "Mozilla/5.0"}
-
-                response = requests.get(url, headers=headers, timeout=10)
-                soup = BeautifulSoup(response.text, "html.parser")
-                rows = soup.select("table.type_2 tr")
-
-                for row in rows:
-                    link = row.select_one("a.tltle")
-                    if link:
-                        name = link.text.strip()
-                        href = link["href"]
-                        code = href.split("=")[-1]
-
-                        # 제외 키워드 체크
-                        if any(keyword in name for keyword in exclude_keywords):
-                            continue
-
-                        # 제외 목록 체크
-                        if code in self.exclude_stocks:
-                            self.logger.debug(f"  제외: {name}({code})")
-                            continue
-
-                        # 시가총액 파싱 (억원 단위)
-                        market_cap = 0
-                        cols = row.select("td")
-                        if len(cols) >= 7:
-                            market_cap_text = cols[6].text.strip().replace(",", "")
-                            try:
-                                market_cap = int(market_cap_text) if market_cap_text else 0
-                            except:
-                                market_cap = 0
-
-                        all_stocks.append({
-                            'code': code,
-                            'name': name,
-                            'market_cap': market_cap
-                        })
-
-                time.sleep(0.3)
-
-                # 충분히 수집했으면 중단
-                if len(all_stocks) >= top_n * 1.5:
-                    break
-
-            # 시가총액 기준으로 정렬 (내림차순)
-            all_stocks.sort(key=lambda x: x['market_cap'], reverse=True)
-
-            # 상위 N개 선택
-            top_stocks = all_stocks[:top_n]
+            # 코스피만 조회 (시가총액 내림차순), 제외 목록 제거 후 상위 N개
+            top_stocks = [
+                s for s in fetch_market_stocks("KOSPI", exclude_keywords=exclude_keywords)
+                if s['code'] not in self.exclude_stocks
+            ][:top_n]
 
             # 딕셔너리로 변환 (code: name)
             result = {stock['code']: stock['name'] for stock in top_stocks}

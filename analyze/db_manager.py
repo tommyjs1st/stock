@@ -381,15 +381,15 @@ class DBManager:
                 close_price = VALUES(close_price),
                 volume = VALUES(volume),
                 trading_value = VALUES(trading_value),
-                foreign_buy_qty = VALUES(foreign_buy_qty),
-                foreign_sell_qty = VALUES(foreign_sell_qty),
-                foreign_net_qty = VALUES(foreign_net_qty),
-                institution_buy_qty = VALUES(institution_buy_qty),
-                institution_sell_qty = VALUES(institution_sell_qty),
-                institution_net_qty = VALUES(institution_net_qty),
-                individual_buy_qty = VALUES(individual_buy_qty),
-                individual_sell_qty = VALUES(individual_sell_qty),
-                individual_net_qty = VALUES(individual_net_qty)
+                foreign_buy_qty = COALESCE(VALUES(foreign_buy_qty), foreign_buy_qty),
+                foreign_sell_qty = COALESCE(VALUES(foreign_sell_qty), foreign_sell_qty),
+                foreign_net_qty = COALESCE(VALUES(foreign_net_qty), foreign_net_qty),
+                institution_buy_qty = COALESCE(VALUES(institution_buy_qty), institution_buy_qty),
+                institution_sell_qty = COALESCE(VALUES(institution_sell_qty), institution_sell_qty),
+                institution_net_qty = COALESCE(VALUES(institution_net_qty), institution_net_qty),
+                individual_buy_qty = COALESCE(VALUES(individual_buy_qty), individual_buy_qty),
+                individual_sell_qty = COALESCE(VALUES(individual_sell_qty), individual_sell_qty),
+                individual_net_qty = COALESCE(VALUES(individual_net_qty), individual_net_qty)
             """
             
             values = []

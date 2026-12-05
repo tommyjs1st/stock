@@ -21,6 +21,8 @@ import logging
 # 현재 디렉토리(analyze)의 모듈들 import
 from data_fetcher import DataFetcher
 from db_manager import DBManager
+from stock_universe import fetch_top_stocks
+from utils import send_discord_message
 
 try:
     import yaml
@@ -175,72 +177,17 @@ class DailyDataCollector:
         max_stocks = self.max_stocks if self.max_stocks else 300
         self.logger.info(f"📊 시가총액 상위 {max_stocks}개 종목 조회 시작 (코스피+코스닥)...")
 
-        all_stocks = []  # (종목코드, 종목명, 시가총액, 시장구분)
-        exclude_keywords = ["KODEX", "TIGER", "PLUS", "ACE", "ETF", "ETN", "리츠", "우", "스팩", "커버드"]
+        exclude_keywords = ["KODEX", "TIGER", "PLUS", "ACE", "ETF", "ETN", "리츠", "스팩", "커버드"]
 
         try:
-            import requests
-            from bs4 import BeautifulSoup
-
-            # 코스피(sosok=0)와 코스닥(sosok=1) 모두 수집
-            for market_type in [0, 1]:
-                market_name = "코스피" if market_type == 0 else "코스닥"
-                self.logger.info(f"  📋 {market_name} 종목 수집 중...")
-
-                for page in range(1, 15):  # 각 시장당 최대 15페이지
-                    url = f"https://finance.naver.com/sise/sise_market_sum.nhn?sosok={market_type}&page={page}"
-                    headers = {"User-Agent": "Mozilla/5.0"}
-
-                    response = requests.get(url, headers=headers, timeout=10)
-                    soup = BeautifulSoup(response.text, "html.parser")
-                    rows = soup.select("table.type_2 tr")
-
-                    for row in rows:
-                        link = row.select_one("a.tltle")
-                        if link:
-                            name = link.text.strip()
-                            href = link["href"]
-                            code = href.split("=")[-1]
-
-                            # 제외 키워드 체크
-                            if any(keyword in name for keyword in exclude_keywords):
-                                continue
-
-                            # 시가총액 파싱 (억원 단위)
-                            market_cap = 0
-                            cols = row.select("td")
-                            if len(cols) >= 7:
-                                market_cap_text = cols[6].text.strip().replace(",", "")
-                                try:
-                                    market_cap = int(market_cap_text) if market_cap_text else 0
-                                except:
-                                    market_cap = 0
-
-                            all_stocks.append({
-                                'code': code,
-                                'name': name,
-                                'market_cap': market_cap,
-                                'market': market_name
-                            })
-
-                    time.sleep(0.3)
-
-                    # 충분히 수집했으면 중단
-                    if len(all_stocks) >= max_stocks * 2:
-                        break
-
-            # 시가총액 기준으로 정렬 (내림차순)
-            all_stocks.sort(key=lambda x: x['market_cap'], reverse=True)
-
-            # 상위 N개 선택
-            top_stocks = all_stocks[:max_stocks]
+            top_stocks = fetch_top_stocks(max_stocks, exclude_keywords)
 
             # 딕셔너리로 변환 (code: name)
             result = {stock['code']: stock['name'] for stock in top_stocks}
 
             # 통계 출력
-            kospi_count = sum(1 for s in top_stocks if s['market'] == '코스피')
-            kosdaq_count = sum(1 for s in top_stocks if s['market'] == '코스닥')
+            kospi_count = sum(1 for s in top_stocks if s['market'] == 'KOSPI')
+            kosdaq_count = sum(1 for s in top_stocks if s['market'] == 'KOSDAQ')
 
             self.logger.info(f"✅ {len(result)}개 종목 조회 완료")
             self.logger.info(f"   - 코스피: {kospi_count}개, 코스닥: {kosdaq_count}개")
@@ -629,6 +576,7 @@ class DailyDataCollector:
             
         except Exception as e:
             self.logger.error(f"❌ 배치 실행 실패: {e}")
+            send_discord_message(f"❌ **[일봉 수집 배치 실패]**\n{e}", os.getenv("DISCORD_WEBHOOK_URL"))
             
             if batch_id:
                 self.db_manager.end_batch(

@@ -1,122 +1,100 @@
 [
   {
-    "code": "439260",
-    "name": "대한조선",
-    "score": 4,
-    "signals": [
-      "RSI매수신호",
-      "MACD돌파직전",
-      "볼린저밴드내위치",
-      "외국인강력매수"
-    ],
-    "price": 47400.0,
-    "volume": 26630,
-    "foreign_netbuy": [
-      8991,
-      9911,
-      26081
-    ],
-    "filter_status": "절대조건통과",
-    "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-09-10 18:22:01",
-    "saved_at": "2026-09-10T18:22:44.491670",
-    "absolute_filter_applied": true,
-    "ma5_below_ma20_confirmed": true,
-    "foreign_selling_excluded": true
-  },
-  {
-    "code": "140860",
-    "name": "파크시스템스",
-    "score": 4,
-    "signals": [
-      "거래량급증",
-      "RSI매수신호",
-      "볼린저밴드내위치",
-      "외국인강력매수"
-    ],
-    "price": 255000.0,
-    "volume": 59014,
-    "foreign_netbuy": [
-      24280,
-      2478,
-      1175
-    ],
-    "filter_status": "절대조건통과",
-    "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-09-10 18:22:02",
-    "saved_at": "2026-09-10T18:22:44.491692",
-    "absolute_filter_applied": true,
-    "ma5_below_ma20_confirmed": true,
-    "foreign_selling_excluded": true
-  },
-  {
-    "code": "018260",
-    "name": "삼성에스디에스",
+    "code": "096770",
+    "name": "SK이노베이션",
     "score": 3,
     "signals": [
       "RSI매수신호",
       "볼린저밴드내위치",
       "외국인강력매수"
     ],
-    "price": 227000.0,
-    "volume": 293698,
+    "price": 99000.0,
+    "volume": 80433,
     "foreign_netbuy": [
-      11992,
-      9051,
-      21084
+      8455,
+      57106,
+      90136,
+      -5023
     ],
     "filter_status": "절대조건통과",
     "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-09-10 18:20:31",
-    "saved_at": "2026-09-10T18:22:44.491696",
+    "analysis_date": "2026-12-04 10:23:01",
+    "saved_at": "2026-12-04T10:24:41.386396",
     "absolute_filter_applied": true,
     "ma5_below_ma20_confirmed": true,
     "foreign_selling_excluded": true
   },
   {
-    "code": "141080",
-    "name": "리가켐바이오",
+    "code": "241560",
+    "name": "두산밥캣",
     "score": 3,
     "signals": [
       "RSI매수신호",
       "볼린저밴드내위치",
       "외국인강력매수"
     ],
-    "price": 87600.0,
-    "volume": 412937,
+    "price": 48850.0,
+    "volume": 48140,
     "foreign_netbuy": [
-      39542,
-      55720,
-      1245
+      19077,
+      13253,
+      35053,
+      11676
     ],
     "filter_status": "절대조건통과",
     "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-09-10 18:21:21",
-    "saved_at": "2026-09-10T18:22:44.491700",
+    "analysis_date": "2026-12-04 10:23:30",
+    "saved_at": "2026-12-04T10:24:41.386411",
     "absolute_filter_applied": true,
     "ma5_below_ma20_confirmed": true,
     "foreign_selling_excluded": true
   },
   {
-    "code": "310210",
-    "name": "보로노이",
+    "code": "007810",
+    "name": "코리아써키트",
     "score": 3,
     "signals": [
       "RSI매수신호",
       "볼린저밴드내위치",
       "외국인강력매수"
     ],
-    "price": 146700.0,
-    "volume": 115126,
+    "price": 81800.0,
+    "volume": 191738,
     "foreign_netbuy": [
-      23187,
-      7859,
-      7974
+      43955,
+      10110,
+      18279,
+      112540
     ],
     "filter_status": "절대조건통과",
     "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-09-10 18:21:31",
-    "saved_at": "2026-09-10T18:22:44.491703",
+    "analysis_date": "2026-12-04 10:24:00",
+    "saved_at": "2026-12-04T10:24:41.386416",
+    "absolute_filter_applied": true,
+    "ma5_below_ma20_confirmed": true,
+    "foreign_selling_excluded": true
+  },
+  {
+    "code": "081660",
+    "name": "미스토홀딩스",
+    "score": 3,
+    "signals": [
+      "RSI매수신호",
+      "볼린저밴드내위치",
+      "외국인강력매수"
+    ],
+    "price": 32300.0,
+    "volume": 12120,
+    "foreign_netbuy": [
+      1205,
+      48154,
+      6304,
+      22283
+    ],
+    "filter_status": "절대조건통과",
+    "filter_reason": "절대조건 모두 통과",
+    "analysis_date": "2026-12-04 10:24:12",
+    "saved_at": "2026-12-04T10:24:41.386420",
     "absolute_filter_applied": true,
     "ma5_below_ma20_confirmed": true,
     "foreign_selling_excluded": true

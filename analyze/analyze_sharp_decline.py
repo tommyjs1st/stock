@@ -8,6 +8,7 @@ import pandas as pd
 from datetime import datetime, timedelta
 from typing import Dict, List
 import yaml
+from stock_universe import fetch_market_stocks
 
 
 def load_config():
@@ -43,33 +44,8 @@ def get_db_connection(db_config):
 def get_kospi_stock_codes():
     """네이버 금융에서 코스피 종목 코드 리스트 가져오기"""
     try:
-        import requests
-        from bs4 import BeautifulSoup
-
         print("\n📋 코스피 종목 리스트 조회 중...")
-        kospi_codes = set()
-
-        for page in range(1, 50):  # 충분한 페이지 수
-            url = f"https://finance.naver.com/sise/sise_market_sum.nhn?sosok=0&page={page}"
-            headers = {"User-Agent": "Mozilla/5.0"}
-
-            response = requests.get(url, headers=headers, timeout=10)
-            soup = BeautifulSoup(response.text, "html.parser")
-            rows = soup.select("table.type_2 tr")
-
-            if not rows:
-                break
-
-            for row in rows:
-                link = row.select_one("a.tltle")
-                if link:
-                    href = link["href"]
-                    code = href.split("=")[-1]
-                    kospi_codes.add(code)
-
-            import time
-            time.sleep(0.2)
-
+        kospi_codes = {s['code'] for s in fetch_market_stocks("KOSPI", include_preferred=True)}
         print(f"✅ 코스피 종목 {len(kospi_codes)}개 조회 완료")
         return kospi_codes
 

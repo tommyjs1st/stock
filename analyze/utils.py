@@ -189,6 +189,14 @@ def save_enhanced_backtest_candidates(candidates, logger, include_filter_info=Tr
                 'foreign_selling_excluded': True
             })
         
+        # 사후 검증용 추천 이력 누적 (trading_list.json은 매번 덮어씀)
+        try:
+            with open("recommendation_history.jsonl", "a", encoding="utf-8") as f:
+                for candidate in final_candidates:
+                    f.write(json.dumps(candidate, ensure_ascii=False, default=lambda v: v.item()) + "\n")
+        except Exception as history_error:
+            logger.warning(f"⚠️ 추천 이력 저장 실패: {history_error}")
+
         success, error = safe_json_save(final_candidates, "trading_list.json")
         
         if success:

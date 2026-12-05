@@ -11,6 +11,12 @@ from datetime import datetime
 from dotenv import load_dotenv
 import numpy as np
 
+# 종목 목록 조회 모듈은 analyze 폴더와 공유
+import os
+import sys
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "analyze"))
+from stock_universe import fetch_market_stocks
+
 load_dotenv()
 TOKEN_FILE = "token.json"
 
@@ -781,29 +787,14 @@ def load_token():
 
 def get_top_200_stocks():
     stocks = {}
-    exclude_keywords = ["KODEX","TIGER", "PLUS", "ACE", "ETF", "ETN", "리츠", "우", "스팩", "커버드"]
-    cnt = 0
+    exclude_keywords = ["KODEX","TIGER", "PLUS", "ACE", "ETF", "ETN", "리츠", "스팩", "커버드"]
 
-    for page in range(1, 20):
-        url = f"https://finance.naver.com/sise/sise_market_sum.nhn?sosok=0&page={page}"
-        headers = {"User-Agent": "Mozilla/5.0"}
-        res = requests.get(url, headers=headers)
-        soup = BeautifulSoup(res.text, "html.parser")
-        rows = soup.select("table.type_2 tr")
-
-        for row in rows:
-            link = row.select_one("a.tltle")
-            if link:
-                name = link.text.strip()
-                href = link["href"]
-                code = href.split("=")[-1]
-                
-                if any(keyword in name for keyword in exclude_keywords):
-                    continue
-                
-                cnt += 1
-                stocks[name] = code
-                logger.debug(f"{name}: 분석 대상 포함({cnt})")
+    try:
+        for s in fetch_market_stocks("KOSPI", exclude_keywords=exclude_keywords):
+            stocks[s["name"]] = s["code"]
+            logger.debug(f"{s['name']}: 분석 대상 포함({len(stocks)})")
+    except Exception as e:
+        logger.error(f"❌ 종목 리스트 조회 중 오류: {e}")
 
     return stocks
 

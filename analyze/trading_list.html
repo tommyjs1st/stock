@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>관심종목 추천 결과</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: -apple-system, "Apple SD Gothic Neo", sans-serif; margin: 24px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  #info { color: gray; margin-bottom: 12px; }
+  #warn { color: #d9480f; font-weight: 600; margin-bottom: 12px; }
+  .wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid #8884; text-align: left; white-space: nowrap; }
+  th { cursor: pointer; user-select: none; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.tags { white-space: normal; }
+  .tag { display: inline-block; padding: 2px 8px; margin: 2px; border-radius: 10px; background: #4c6ef533; font-size: 12px; }
+  .buy { color: #e03131; }
+  .sell { color: #1971c2; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<h1>관심종목 추천 결과</h1>
+<div id="info">불러오는 중...</div>
+<div id="warn" hidden></div>
+<p>
+  <input id="search" type="search" placeholder="종목명, 코드, 신호 검색">
+  <button id="reload">새로고침</button>
+  <label id="picker" hidden>trading_list.json 선택: <input id="file" type="file" accept=".json"></label>
+</p>
+<div class="wrap">
+  <table>
+    <thead><tr></tr></thead>
+    <tbody></tbody>
+  </table>
+</div>
+<script>
+const columns = [
+  { key: "name", label: "종목명" },
+  { key: "code", label: "코드" },
+  { key: "score", label: "점수", num: true },
+  { key: "price", label: "현재가", num: true },
+  { key: "volume", label: "거래량", num: true },
+  { key: "signals", label: "신호" },
+  { key: "foreign_netbuy", label: "외국인 순매수 (최근 → 과거)", num: true },
+];
+let stocks = [];
+let sortKey = "score";
+let ascending = false;
+
+const $ = (selector) => document.querySelector(selector);
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+const format = (n) => Number(n ?? 0).toLocaleString("ko-KR");
+
+function sortValue(stock, key) {
+  if (key === "signals") return (stock.signals || []).length;
+  if (key === "foreign_netbuy") return (stock.foreign_netbuy || [])[0] ?? 0;
+  return stock[key] ?? "";
+}
+
+function render() {
+  const header = $("thead tr");
+  header.replaceChildren(...columns.map((c) => {
+    const arrow = c.key === sortKey ? (ascending ? " ▲" : " ▼") : "";
+    const th = el("th", c.label + arrow, c.num ? "num" : "");
+    th.onclick = () => {
+      ascending = c.key === sortKey ? !ascending : !c.num;
+      sortKey = c.key;
+      render();
+    };
+    return th;
+  }));
+
+  const word = $("#search").value.trim().toLowerCase();
+  const rows = stocks
+    .filter((s) => [s.name, s.code, ...(s.signals || [])].join(" ").toLowerCase().includes(word))
+    .sort((a, b) => {
+      const x = sortValue(a, sortKey), y = sortValue(b, sortKey);
+      const diff = typeof x === "number" ? x - y : String(x).localeCompare(String(y), "ko");
+      return ascending ? diff : -diff;
+    })
+    .map((s) => {
+      const tr = el("tr");
+      const link = el("a", s.name);
+      link.href = "https://stock.naver.com/domestic/stock/" + encodeURIComponent(s.code);
+      link.target = "_blank";
+      link.rel = "noopener";
+      const name = el("td");
+      name.append(link);
+
+      const signals = el("td", undefined, "tags");
+      signals.append(...(s.signals || []).map((v) => el("span", v, "tag")));
+
+      const foreign = el("td", undefined, "num");
+      (s.foreign_netbuy || []).forEach((v, i) => {
+        if (i) foreign.append(" / ");
+        foreign.append(el("span", format(v), v > 0 ? "buy" : v < 0 ? "sell" : ""));
+      });
+
+      tr.append(name, el("td", s.code), el("td", s.score, "num"),
+        el("td", format(s.price), "num"), el("td", format(s.volume), "num"), signals, foreign);
+      return tr;
+    });
+
+  if (!rows.length) {
+    const td = el("td", "표시할 종목이 없습니다.");
+    td.colSpan = columns.length;
+    const tr = el("tr");
+    tr.append(td);
+    rows.push(tr);
+  }
+  $("tbody").replaceChildren(...rows);
+}
+
+function show(data) {
+  if (!Array.isArray(data)) throw new Error("종목 목록 형식이 아닙니다.");
+  stocks = data;
+  const latest = data.map((s) => s.analysis_date || "").sort().pop();
+  $("#info").textContent = `총 ${data.length}종목` + (latest ? ` · 분석 시각 ${latest}` : "");
+
+  const days = latest ? (Date.now() - new Date(latest.replace(" ", "T"))) / 86400000 : 0;
+  $("#warn").hidden = days <= 4;
+  $("#warn").textContent = `⚠️ ${Math.floor(days)}일 전 결과입니다. 분석이 정상 실행되는지 확인하세요.`;
+  render();
+}
+
+async function load() {
+  try {
+    const res = await fetch("trading_list.json", { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    show(await res.json());
+  } catch (error) {
+    // 파일을 직접 연 경우에는 자동으로 읽을 수 없어 선택하게 함
+    $("#picker").hidden = false;
+    $("#info").textContent = "trading_list.json을 읽지 못했습니다. 아래에서 파일을 선택하세요. (" + error.message + ")";
+  }
+}
+
+$("#search").oninput = render;
+$("#reload").onclick = load;
+$("#file").onchange = async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    show(JSON.parse(await file.text()));
+  } catch (error) {
+    $("#info").textContent = "파일을 읽지 못했습니다: " + error.message;
+  }
+};
+load();
+</script>
+</body>
+</html>

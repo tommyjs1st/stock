@@ -13,6 +13,12 @@ import numpy as np
 import re
 from typing import Dict, List, Tuple
 import warnings
+
+# 종목 목록 조회 모듈은 analyze 폴더와 공유
+import os
+import sys
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "analyze"))
+from stock_universe import fetch_market_stocks
 warnings.filterwarnings('ignore')
 
 load_dotenv()
@@ -93,70 +99,18 @@ class EnhancedStockAnalyzer:
     def get_comprehensive_stock_list(self, min_market_cap=50000000000):  # 500억 이상
         """전체 시장에서 종목 리스트 조회 (시총 필터링)"""
         stocks = {}
-        exclude_keywords = ["KODEX", "TIGER", "PLUS", "ACE", "ETF", "ETN", "리츠", "우", "스팩"]
+        exclude_keywords = ["KODEX", "TIGER", "PLUS", "ACE", "ETF", "ETN", "리츠", "스팩"]
         
         try:
-            # 코스피 + 코스닥 전체 조회 (시총 상위 500개)
-            for page in range(1, 26):  # 페이지 확대
-                url = f"https://finance.naver.com/sise/sise_market_sum.nhn?sosok=0&page={page}"
-                headers = {"User-Agent": "Mozilla/5.0"}
-                res = requests.get(url, headers=headers, timeout=10)
-                res.raise_for_status()
-                soup = BeautifulSoup(res.text, "html.parser")
-                rows = soup.select("table.type_2 tr")
+            # 코스피: 시가총액 기준 이상 전체
+            for s in fetch_market_stocks("KOSPI", exclude_keywords=exclude_keywords):
+                if s["market_cap"] >= min_market_cap:
+                    stocks[s["name"]] = s["code"]
 
-                for row in rows:
-                    try:
-                        link = row.select_one("a.tltle")
-                        if link:
-                            name = link.text.strip()
-                            href = link["href"]
-                            code = href.split("=")[-1]
-                            
-                            if any(keyword in name for keyword in exclude_keywords):
-                                continue
-                            
-                            # 시가총액 체크
-                            market_cap_cell = row.select("td")[6] if len(row.select("td")) > 6 else None
-                            if market_cap_cell:
-                                market_cap_text = market_cap_cell.text.replace(",", "").strip()
-                                try:
-                                    market_cap = int(market_cap_text) * 100000000  # 억원 단위
-                                    if market_cap >= min_market_cap:
-                                        stocks[name] = code
-                                except:
-                                    continue
-                    except Exception:
-                        continue
-                
-                time.sleep(0.1)
-                
-            # 코스닥도 추가 조회
-            for page in range(1, 11):
-                url = f"https://finance.naver.com/sise/sise_market_sum.nhn?sosok=1&page={page}"
-                headers = {"User-Agent": "Mozilla/5.0"}
-                res = requests.get(url, headers=headers, timeout=10)
-                res.raise_for_status()
-                soup = BeautifulSoup(res.text, "html.parser")
-                rows = soup.select("table.type_2 tr")
+            # 코스닥: 시가총액 상위 500개
+            for s in fetch_market_stocks("KOSDAQ", 500, exclude_keywords):
+                stocks[s["name"]] = s["code"]
 
-                for row in rows:
-                    try:
-                        link = row.select_one("a.tltle")
-                        if link:
-                            name = link.text.strip()
-                            href = link["href"]
-                            code = href.split("=")[-1]
-                            
-                            if any(keyword in name for keyword in exclude_keywords):
-                                continue
-                            
-                            stocks[name] = code
-                    except Exception:
-                        continue
-                
-                time.sleep(0.1)
-                
         except Exception as e:
             self.logger.error(f"❌ 종목 리스트 조회 중 오류: {e}")
         

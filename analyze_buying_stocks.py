@@ -11,6 +11,12 @@ from datetime import datetime
 from dotenv import load_dotenv
 import numpy as np
 
+# 종목 목록 조회 모듈은 analyze 폴더와 공유
+import os
+import sys
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "analyze"))
+from stock_universe import fetch_market_stocks
+
 
 load_dotenv()
 TOKEN_FILE = "token.json"
@@ -687,33 +693,11 @@ def get_top_200_stocks():
     시가총액 상위 200개 종목 조회 (에러 처리 강화)
     """
     stocks = {}
-    exclude_keywords = ["KODEX","TIGER", "PLUS", "ACE", "ETF", "ETN", "리츠", "우", "스팩"]
+    exclude_keywords = ["KODEX","TIGER", "PLUS", "ACE", "ETF", "ETN", "리츠", "스팩"]
 
     try:
-        for page in range(1, 11):
-            url = f"https://finance.naver.com/sise/sise_market_sum.nhn?sosok=0&page={page}"
-            headers = {"User-Agent": "Mozilla/5.0"}
-            res = requests.get(url, headers=headers, timeout=10)
-            res.raise_for_status()
-            soup = BeautifulSoup(res.text, "html.parser")
-            rows = soup.select("table.type_2 tr")
-
-            for row in rows:
-                try:
-                    link = row.select_one("a.tltle")
-                    if link:
-                        name = link.text.strip()
-                        href = link["href"]
-                        code = href.split("=")[-1]
-                        
-                        if any(keyword in name for keyword in exclude_keywords):
-                            continue
-                        
-                        stocks[name] = code
-                except Exception as e:
-                    continue  # 개별 행 파싱 오류는 건너뛰기
-            
-            time.sleep(0.1)  # 요청 간격 조절
+        for s in fetch_market_stocks("KOSPI", 500, exclude_keywords):
+            stocks[s["name"]] = s["code"]
     except Exception as e:
         logger.error(f"❌ 종목 리스트 조회 중 오류: {e}")
     

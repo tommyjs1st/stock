@@ -306,6 +306,10 @@ class EnhancedStockAnalyzer:
         stock_list = self.data_fetcher.get_top_200_stocks(top_n=300)
         if not stock_list:
             self.logger.error("❌ 종목 리스트를 가져올 수 없습니다.")
+            send_discord_message(
+                "❌ **[관심종목 분석 실패]**\n종목 리스트를 가져올 수 없습니다. 로그를 확인하세요.",
+                self.webhook_url
+            )
             return False
         
         # 진행상황 추적
