@@ -1,5 +1,29 @@
 [
   {
+    "code": "035420",
+    "name": "NAVER",
+    "score": 3,
+    "signals": [
+      "RSI매수신호",
+      "볼린저밴드내위치",
+      "외국인강력매수"
+    ],
+    "price": 164800.0,
+    "volume": 89480,
+    "foreign_netbuy": [
+      23714,
+      91850,
+      28387
+    ],
+    "filter_status": "절대조건통과",
+    "filter_reason": "절대조건 모두 통과",
+    "analysis_date": "2026-12-07 09:20:21",
+    "saved_at": "2026-12-07T09:22:31.366636",
+    "absolute_filter_applied": true,
+    "ma5_below_ma20_confirmed": true,
+    "foreign_selling_excluded": true
+  },
+  {
     "code": "096770",
     "name": "SK이노베이션",
     "score": 3,
@@ -8,93 +32,89 @@
       "볼린저밴드내위치",
       "외국인강력매수"
     ],
-    "price": 99000.0,
-    "volume": 80433,
+    "price": 95900.0,
+    "volume": 25854,
     "foreign_netbuy": [
+      2561,
       8455,
-      57106,
-      90136,
-      -5023
+      57106
     ],
     "filter_status": "절대조건통과",
     "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-12-04 10:23:01",
-    "saved_at": "2026-12-04T10:24:41.386396",
+    "analysis_date": "2026-12-07 09:20:28",
+    "saved_at": "2026-12-07T09:22:31.366650",
     "absolute_filter_applied": true,
     "ma5_below_ma20_confirmed": true,
     "foreign_selling_excluded": true
   },
   {
-    "code": "241560",
-    "name": "두산밥캣",
+    "code": "010950",
+    "name": "S-Oil",
     "score": 3,
     "signals": [
       "RSI매수신호",
       "볼린저밴드내위치",
       "외국인강력매수"
     ],
-    "price": 48850.0,
-    "volume": 48140,
+    "price": 99500.0,
+    "volume": 9695,
     "foreign_netbuy": [
-      19077,
-      13253,
-      35053,
-      11676
+      17653,
+      55373,
+      32816
     ],
     "filter_status": "절대조건통과",
     "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-12-04 10:23:30",
-    "saved_at": "2026-12-04T10:24:41.386411",
+    "analysis_date": "2026-12-07 09:20:36",
+    "saved_at": "2026-12-07T09:22:31.366654",
     "absolute_filter_applied": true,
     "ma5_below_ma20_confirmed": true,
     "foreign_selling_excluded": true
   },
   {
-    "code": "007810",
-    "name": "코리아써키트",
+    "code": "039030",
+    "name": "이오테크닉스",
     "score": 3,
     "signals": [
       "RSI매수신호",
       "볼린저밴드내위치",
       "외국인강력매수"
     ],
-    "price": 81800.0,
-    "volume": 191738,
+    "price": 310000.0,
+    "volume": 6268,
     "foreign_netbuy": [
-      43955,
-      10110,
-      18279,
-      112540
+      16623,
+      2961,
+      13121
     ],
     "filter_status": "절대조건통과",
     "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-12-04 10:24:00",
-    "saved_at": "2026-12-04T10:24:41.386416",
+    "analysis_date": "2026-12-07 09:21:04",
+    "saved_at": "2026-12-07T09:22:31.366657",
     "absolute_filter_applied": true,
     "ma5_below_ma20_confirmed": true,
     "foreign_selling_excluded": true
   },
   {
-    "code": "081660",
-    "name": "미스토홀딩스",
+    "code": "282330",
+    "name": "BGF리테일",
     "score": 3,
     "signals": [
       "RSI매수신호",
       "볼린저밴드내위치",
       "외국인강력매수"
     ],
-    "price": 32300.0,
-    "volume": 12120,
+    "price": 133900.0,
+    "volume": 5805,
     "foreign_netbuy": [
-      1205,
-      48154,
-      6304,
-      22283
+      2811,
+      32105,
+      1471
     ],
     "filter_status": "절대조건통과",
     "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-12-04 10:24:12",
-    "saved_at": "2026-12-04T10:24:41.386420",
+    "analysis_date": "2026-12-07 09:21:22",
+    "saved_at": "2026-12-07T09:22:31.366660",
     "absolute_filter_applied": true,
     "ma5_below_ma20_confirmed": true,
     "foreign_selling_excluded": true
