@@ -1,0 +1,46 @@
+/* 가치투자 종목 발굴 - 공통 스타일 */
+:root { --fg:#1f2328; --muted:#656d76; --line:#d0d7de; --bg:#fff; --soft:#f6f8fa; --accent:#0969da; --up:#cf222e; --down:#0550ae; }
+* { box-sizing: border-box; }
+body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; color:var(--fg); background:var(--bg); font-size:14px; }
+header.top { display:flex; align-items:center; gap:24px; padding:12px 20px; border-bottom:1px solid var(--line); background:var(--soft); position:sticky; top:0; z-index:5; }
+header.top nav a { margin-right:16px; color:var(--muted); text-decoration:none; font-weight:600; }
+header.top nav a.on, header.top nav a:hover { color:var(--accent); }
+.brand { font-size:16px; }
+main { padding:16px 20px; }
+footer { padding:16px 20px; color:var(--muted); font-size:12px; border-top:1px solid var(--line); }
+h1 { font-size:20px; margin:4px 0 8px; }
+h2 { font-size:16px; margin:20px 0 8px; }
+.caption { color:var(--muted); font-size:12px; margin-bottom:12px; }
+.layout { display:flex; gap:16px; align-items:flex-start; }
+.filters { flex:0 0 220px; background:var(--soft); border:1px solid var(--line); border-radius:6px; padding:12px; position:sticky; top:64px; }
+.filters label { display:block; font-size:12px; color:var(--muted); margin:8px 0 2px; }
+.filters input[type=number], .filters input[type=search], .filters select { width:100%; padding:4px 6px; border:1px solid var(--line); border-radius:4px; font-size:13px; }
+.filters select[multiple] { height:110px; }
+.filters .check { display:flex; gap:6px; align-items:center; color:var(--fg); font-size:13px; margin-top:8px; }
+.filters button { margin-top:12px; width:100%; padding:6px; border:1px solid var(--line); border-radius:4px; background:#fff; cursor:pointer; }
+.content { flex:1; min-width:0; }
+.count { margin:0 0 8px; }
+.tablewrap { overflow:auto; max-height:75vh; border:1px solid var(--line); border-radius:6px; }
+table.data { border-collapse:collapse; width:100%; font-variant-numeric: tabular-nums; }
+table.data th, table.data td { padding:6px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+table.data th { position:sticky; top:0; background:var(--soft); cursor:pointer; user-select:none; font-size:12px; text-align:right; z-index:2; }
+table.data th.txt, table.data td.txt { text-align:left; }
+table.data td { text-align:right; }
+table.data th .arrow { color:var(--accent); }
+table.data tr.row:hover { background:#f0f6ff; cursor:pointer; }
+table.data tr.row.open { background:#e7f0fb; }
+table.data td.sticky, table.data th.sticky { position:sticky; left:0; background:inherit; z-index:1; }
+table.data th.sticky { z-index:3; background:var(--soft); }
+tr.row td.sticky { background:#fff; }
+tr.row:hover td.sticky, tr.row.open td.sticky { background:inherit; }
+.neg { color:var(--down); } .pos { color:var(--up); }
+.muted { color:var(--muted); }
+tr.detail td { background:#fbfcfd; padding:10px 12px 14px; text-align:left; white-space:normal; }
+table.mini { border-collapse:collapse; font-size:12px; font-variant-numeric: tabular-nums; }
+table.mini th, table.mini td { padding:3px 8px; border-bottom:1px solid #eaeef2; text-align:right; }
+table.mini th:first-child, table.mini td:first-child { text-align:left; color:var(--muted); }
+.tag { display:inline-block; font-size:11px; padding:1px 6px; border-radius:10px; background:#eaeef2; color:var(--muted); margin-left:4px; }
+@media (max-width: 900px) { .layout { flex-direction:column; } .filters { position:static; width:100%; flex:none; } }
+.groups { display:flex; gap:6px; margin:0 0 8px; flex-wrap:wrap; }
+.groups button { padding:4px 12px; border:1px solid var(--line); border-radius:14px; background:#fff; cursor:pointer; font-size:13px; }
+.groups button.on { background:var(--accent); border-color:var(--accent); color:#fff; }

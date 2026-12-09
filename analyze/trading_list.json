@@ -1,0 +1,26 @@
+[
+  {
+    "code": "035420",
+    "name": "NAVER",
+    "score": 3,
+    "signals": [
+      "RSI매수신호",
+      "볼린저밴드내위치",
+      "외국인강력매수"
+    ],
+    "price": 162800.0,
+    "volume": 72686,
+    "foreign_netbuy": [
+      77163,
+      90100,
+      23714
+    ],
+    "filter_status": "절대조건통과",
+    "filter_reason": "절대조건 모두 통과",
+    "analysis_date": "2026-12-09 09:20:23",
+    "saved_at": "2026-12-09T09:22:27.719328",
+    "absolute_filter_applied": true,
+    "ma5_below_ma20_confirmed": true,
+    "foreign_selling_excluded": true
+  }
+]
