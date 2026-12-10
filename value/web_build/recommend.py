@@ -29,8 +29,9 @@ OUT_FILE = "recommend.html"
 
 METRICS = ["close_price", "per", "pbr", "per_pbr", "fin_years", "fin_last_year", "roe_avg", "roe_min",
            "debt_ratio", "fcf_plus_years", "fcf_years", "op_margin_avg", "op_margin_min", "eps_cagr",
-           "eps_up_ratio", "revenue_cagr", "owner_earnings", "growth_rate", "intrinsic_value",
-           "margin_of_safety"]
+           "eps_up_ratio", "revenue_cagr", "fcf_cagr", "oe_avg3", "oe_last", "recent_decline",
+           "owner_earnings", "net_cash", "growth_rate", "intrinsic_value", "intrinsic_value_cons",
+           "margin_of_safety", "margin_of_safety_base", "value_trap_warn", "is_fx"]
 FIN_COLS = ["fiscal_year", "revenue", "operating_income", "net_income", "operating_cf", "capex", "fcf",
             "eps", "roe", "debt_ratio", "op_margin"]
 
@@ -69,6 +70,9 @@ def load_data() -> dict:
     fin_map: dict[str, list] = {}
     if not fin.empty:
         fin = fin[fin["stock_code"].isin(score["stock_code"])].sort_values(["stock_code", "fiscal_year"])
+        # EPS 는 현재 주식수 기준(eps_adj) 우선
+        if "eps_adj" in fin:
+            fin["eps"] = pd.to_numeric(fin["eps_adj"], errors="coerce").fillna(pd.to_numeric(fin["eps"], errors="coerce"))
         for code, g in fin.groupby("stock_code"):
             fin_map[code] = [[_clean(v) for v in row] for row in g[FIN_COLS].itertuples(index=False)]
 
@@ -102,13 +106,38 @@ BODY = """
     <label><input type="checkbox" id="c-fcf_plus_all"> FCF 모든 해 플러스</label>
     <div id="sliders-target"></div>
     <button type="button" id="reset">기본값으로</button>
+    <p><button type="button" id="help-open" class="help-btn">ⓘ 기준 설명 보기</button></p>
   </aside>
+  <div class="help-overlay" id="help" hidden>
+    <div class="help-dialog" role="dialog" aria-modal="true" aria-labelledby="help-title">
+      <button type="button" class="help-close" id="help-close" aria-label="닫기">×</button>
+      <h3 id="help-title">선정 기준 설명</h3>
+      <p class="muted">왼쪽 막대는 버핏식 7개 기준의 기준값이에요. 괄호 안은 기본값입니다.</p>
+      <ol>
+        <li><b>ROE</b> (5년 평균 최소 15%, 매년 최소 10%): 자기자본으로 얼마나 잘 버는지 봐요. 버핏이 가장 중시하는 "경제적 해자"의 신호예요. 매년 기준은 일시적으로 좋았던 회사를 걸러요. 평균을 12%로 낮추면 후보가 많이 늘어요.</li>
+        <li><b>부채비율</b> (최대 100%, 금융업 제외): 불황에도 버틸 체력이에요. 빚으로 키운 ROE를 걸러내는 역할도 해요.</li>
+        <li><b>FCF</b> (모든 해 플러스): 장부상 이익이 아니라 실제로 현금이 남는지 봐요. 설비투자가 큰 반도체·제조업에 불리해서, 체크를 끄면 한 해까지 마이너스를 허용해요.</li>
+        <li><b>영업이익률</b> (평균 최소 10%, 매년 그 절반 이상): 가격 결정력과 경쟁력을 보여줘요. 높고 꾸준할수록 해자가 있다는 뜻이에요.</li>
+        <li><b>EPS 성장</b> (증가한 해 비율 최소 0.6, 연평균 성장 플러스): 이익이 실제로 늘고 있는지 봐요. 전망이 꺾인 회사를 거르는 데 가장 직접적인 기준이에요.</li>
+        <li><b>PER·PBR</b> (PER 최대 15 그리고 PBR 최대 1.5, 또는 PER×PBR 최대 22.5): 그레이엄식 "싼 가격" 기준이에요. 좋은 회사도 비싸게 사면 수익이 낮아요.</li>
+        <li><b>안전마진</b> (최소 25%, 보수 내재가치 기준): 내재가치보다 얼마나 싸게 사는지예요. 내재가치는 기준 FCF(3년 평균과 최근 1년 중 낮은 값)를 성장 0%로 할인하고 순현금을 더한 보수 값으로 판정해서, 가장 많이 걸러내는 기준이에요.</li>
+      </ol>
+      <h4>조정 요령</h4>
+      <ul>
+        <li>좋은 회사를 넓게 보려면 안전마진을 10~15%로 낮추거나 PER을 20까지 올려 보세요. 품질 기준(1~5)은 유지하는 게 좋아요.</li>
+        <li>반도체처럼 투자가 많은 업종을 보려면 "FCF 모든 해 플러스" 체크를 끄세요.</li>
+        <li>"최소 재무 연수"를 낮추면 상장한 지 얼마 안 된 회사도 평가에 들어가지만 판단 근거는 약해져요.</li>
+        <li>종목명 옆 ⚠는 기본 내재가치가 주가의 3배를 넘는다는 뜻이에요. 숫자로는 업황 전망을 판단할 수 없으니, 통과 종목은 후보로만 보고 사업 전망은 직접 확인하세요.</li>
+      </ul>
+    </div>
+  </div>
   <main class="reco-main">
     <div class="cards" id="cards"></div>
     <div class="tabs" id="modes">
       <button type="button" data-mode="all" class="on">모든 기준 통과</button>
       <button type="button" data-mode="top">점수 상위 50</button>
       <button type="button" data-mode="quality">좋은 회사(가격 무관)</button>
+      <button type="button" data-mode="every">전체 종목</button>
       <input type="search" id="q" placeholder="종목명/코드 검색">
     </div>
     <div class="table-wrap"><table class="grid" id="grid"><thead></thead><tbody></tbody></table></div>
@@ -144,6 +173,16 @@ table.grid tbody tr.sel{background:#e6f0ff}
 .bar{display:inline-block;height:8px;background:#1f6feb;border-radius:4px;vertical-align:middle;margin-right:4px}
 #detail h3 a.ext{font-size:13px;font-weight:normal;margin-left:10px;color:#1f6feb;text-decoration:none}
 #detail h3 a.ext:hover{text-decoration:underline}
+.warn{color:#d97706;cursor:help}
+.excl{font-size:11px;color:#888;border:1px solid #ccc;border-radius:8px;padding:0 5px}
+.help-btn{border:none;background:none;color:#1f6feb;cursor:pointer;padding:0;font-size:13px}
+.help-btn:hover{text-decoration:underline}
+.help-overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:100}
+.help-overlay[hidden]{display:none}
+.help-dialog{background:#fff;border-radius:10px;max-width:640px;width:92%;max-height:85vh;overflow:auto;padding:18px 22px;position:relative;font-size:14px;line-height:1.6}
+.help-dialog h3{margin:0 0 6px}.help-dialog li{margin:6px 0}
+.help-close{position:absolute;top:8px;right:12px;border:none;background:none;font-size:24px;cursor:pointer;color:#666}
+.warn-box{background:#fff7e6;border:1px solid #f5c26b;border-radius:6px;padding:6px 10px;font-size:13px}
 #detail table{border-collapse:collapse;font-size:13px;margin:8px 0}
 #detail th,#detail td{border:1px solid #e3e3e3;padding:4px 8px;text-align:right}
 #detail td.t,#detail th.t{text-align:left}
@@ -170,7 +209,7 @@ const ge = (x, t) => !nz(x) && x >= t, le = (x, t) => !nz(x) && x <= t;
 
 function evaluate(s){
   const e = {}, me = C.op_margin_min / 2;
-  e.excluded = (s.fin_years || 0) < C.min_fin_years ? '재무 부족' : (C.exclude_financial && s.fin_ind ? '금융업' : null);
+  e.excluded = s.is_fx ? '외화 재무제표' : ((s.fin_years || 0) < C.min_fin_years ? '재무 부족' : (C.exclude_financial && s.fin_ind ? '금융업' : null));
   e.pass_roe = ge(s.roe_avg, C.roe_avg_min) && ge(s.roe_min, C.roe_each_min);
   e.pass_debt = le(s.debt_ratio, C.debt_ratio_max);
   e.pass_fcf = C.fcf_plus_all ? (s.fcf_years > 0 && s.fcf_plus_years === s.fcf_years) : (s.fcf_plus_years >= s.fcf_years - 1);
@@ -198,13 +237,14 @@ const f = (v, d = 1) => nz(v) ? '-' : Number(v).toLocaleString('ko-KR', {minimum
 const mark = b => b ? '✅' : '❌';
 const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const COLS = [
-  ['name','종목명','t',s => esc(s.name)], ['code','코드','t',s => s.code], ['market','시장','t',s => s.market],
+  ['name','종목명','t',s => esc(s.name) + (s.excluded ? ` <span class="excl">평가 제외: ${s.excluded}</span>` : '') + (s.value_trap_warn ? ' <span class="warn" title="기본 내재가치가 주가의 3배를 넘어요. 실적이 꺾일 위험이 반영된 가격인지 확인하세요.">⚠</span>' : '')], ['code','코드','t',s => s.code], ['market','시장','t',s => s.market],
   ['total_score','총점','',s => `<span class="bar" style="width:${Math.round(s.total_score*0.6)}px"></span>${f(s.total_score,0)}`],
   ['quality_score','회사(60)','',s => f(s.quality_score,0)], ['value_score','가격(40)','',s => f(s.value_score,0)],
   ['pass_count','통과(7)','',s => s.pass_count],
   ...ALL_KEYS.map(k => [k, LABELS[k], '', s => mark(s[k])]),
-  ['close_price','종가','',s => f(s.close_price,0)], ['intrinsic_value','내재가치(추정)','',s => f(s.intrinsic_value,0)],
-  ['margin_of_safety','안전마진(%)','',s => f(s.margin_of_safety,0)], ['per','PER','',s => f(s.per)],
+  ['close_price','종가','',s => f(s.close_price,0)], ['intrinsic_value_cons','내재가치 보수','',s => f(s.intrinsic_value_cons,0)],
+  ['intrinsic_value','내재가치 기본','',s => f(s.intrinsic_value,0)],
+  ['margin_of_safety','안전마진 보수(%)','',s => f(s.margin_of_safety,0)], ['per','PER','',s => f(s.per)],
   ['pbr','PBR','',s => f(s.pbr,2)], ['roe_avg','ROE 평균','',s => f(s.roe_avg)],
   ['debt_ratio','부채비율','',s => f(s.debt_ratio,0)], ['op_margin_avg','영업이익률 평균','',s => f(s.op_margin_avg)],
 ];
@@ -216,6 +256,11 @@ function buildSliders(){
   }
   document.querySelectorAll('.reco-side input').forEach(el => el.addEventListener('input', () => { readControls(); render(); }));
   $('#reset').onclick = () => { C = Object.assign({}, DEF); writeControls(); render(); };
+  const help = $('#help'), closeHelp = () => { help.hidden = true; };
+  $('#help-open').onclick = () => { help.hidden = false; $('#help-close').focus(); };
+  $('#help-close').onclick = closeHelp;
+  help.addEventListener('click', e => { if (e.target === help) closeHelp(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !help.hidden) closeHelp(); });
 }
 function writeControls(){
   for (const list of Object.values(SLIDERS)) for (const [k] of list) { $('#c-' + k).value = C[k]; $('#v-' + k).textContent = C[k]; }
@@ -229,11 +274,13 @@ function readControls(){
 function render(){
   const markets = ['KOSPI','KOSDAQ'].filter(m => $('#m-' + m).checked);
   const q = $('#q').value.trim().toLowerCase();
-  const all = D.stocks.map(evaluate).filter(s => !s.excluded && markets.includes(s.market));
+  const evald = D.stocks.map(evaluate);
+  const all = evald.filter(s => !s.excluded && markets.includes(s.market));
   $('#cards').innerHTML = [['평가 종목', all.length], ['모든 기준 통과', all.filter(s => s.recommended).length],
     ['좋은 회사 기준 통과', all.filter(s => s.quality_ok).length], ['가격 기준 통과', all.filter(s => s.value_ok).length]]
     .map(([l, v]) => `<div>${l}<b>${v.toLocaleString()}</b></div>`).join('');
   let v = mode === 'all' ? all.filter(s => s.recommended) : mode === 'quality' ? all.filter(s => s.quality_ok)
+        : mode === 'every' ? evald.filter(s => markets.includes(s.market))  // 평가 제외 종목까지 모두
         : [...all].sort((a, b) => b.total_score - a.total_score).slice(0, 50);
   if (q) v = v.filter(s => s.name.toLowerCase().includes(q) || s.code.includes(q));
   const dir = sortAsc ? 1 : -1;
@@ -262,14 +309,19 @@ function renderDetail(){
     ['영업이익률', `평균 ${f(s.op_margin_avg)}%, 최저 ${f(s.op_margin_min)}%`, `평균 ≥ ${C.op_margin_min}%, 매년 ≥ ${C.op_margin_min/2}%`, s.pass_margin],
     ['EPS 성장', `연평균 ${f(s.eps_cagr)}%, 증가한 해 ${pct}%`, `증가한 해 ≥ ${Math.round(C.eps_up_ratio_min*100)}%, 연평균 > 0`, s.pass_eps],
     ['PER·PBR', `PER ${f(s.per)}, PBR ${f(s.pbr,2)}, 곱 ${f(s.per_pbr)}`, `PER ≤ ${C.per_max} 그리고 PBR ≤ ${C.pbr_max}, 또는 곱 ≤ ${C.per_pbr_max}`, s.pass_price],
-    ['안전마진', `종가 ${f(s.close_price,0)}원 / 내재가치 ${f(s.intrinsic_value,0)}원 → ${f(s.margin_of_safety,0)}%`, `≥ ${C.mos_min}%`, s.pass_mos],
+    ['안전마진', `종가 ${f(s.close_price,0)}원 / 내재가치 보수 ${f(s.intrinsic_value_cons,0)}원 → ${f(s.margin_of_safety,0)}% (기본 ${f(s.intrinsic_value,0)}원 → ${f(s.margin_of_safety_base,0)}%)`, `보수 기준 ≥ ${C.mos_min}%`, s.pass_mos],
   ];
   let h = `<h3>선정 근거 · ${esc(s.name)} (${s.code}) · 총점 ${f(s.total_score,0)}점 <a class="ext" href="https://stock.naver.com/domestic/stock/${encodeURIComponent(s.code)}/price" target="_blank" rel="noopener noreferrer">Npay증권 ↗</a></h3>
     <table><tr><th class="t">기준</th><th class="t">이 종목</th><th class="t">기준값</th><th>통과</th></tr>` +
     R.map(r => `<tr><td class="t">${r[0]}</td><td class="t">${r[1]}</td><td class="t">${r[2]}</td><td>${mark(r[3])}</td></tr>`).join('') + '</table>';
-  h += `<p class="muted">내재가치(추정): 최근 ${DCF.oe_years}년 평균 FCF ${f(nz(s.owner_earnings) ? null : s.owner_earnings/1e8,0)}억원을
-    성장률 ${f(s.growth_rate)}%(EPS·매출 성장률 중 낮은 값, 0~${DCF.max_growth*100}%)로 ${DCF.years}년간 늘리고 할인율 ${DCF.discount_rate*100}%,
-    이후 영구성장률 ${DCF.terminal_growth*100}%로 계산한 값입니다. 가정에 따라 크게 달라지므로 참고용으로만 보세요.</p>`;
+  const eok = v => f(nz(v) ? null : v / 1e8, 0);
+  if (s.excluded) h += `<p class="warn-box">이 종목은 '${s.excluded}'(으)로 추천 평가에서 제외돼요. 아래 값은 참고용이에요.</p>`;
+  if (s.value_trap_warn) h += `<p class="warn-box">⚠ 기본 내재가치가 주가의 ${DCF.trap_ratio}배를 넘어요. 숫자로는 싸 보이지만, 시장이 실적 꺾임 위험을 반영한 가격일 수 있으니 최근 실적과 사업 상황을 꼭 확인하세요.</p>`;
+  h += `<p class="muted">내재가치(추정): 기준 FCF는 최근 ${DCF.oe_years}년 평균 ${eok(s.oe_avg3)}억원과 최근 1년 ${eok(s.oe_last)}억원 중 낮은 ${eok(s.owner_earnings)}억원입니다.
+    <b>기본</b>은 이 값을 성장률 ${f(s.growth_rate)}%(EPS ${f(s.eps_cagr)}%·매출 ${f(s.revenue_cagr)}%·FCF ${f(s.fcf_cagr)}% 성장률 중 최저, 0~${DCF.max_growth*100}%${s.recent_decline ? ', 최근 1년 EPS가 줄어 0% 적용' : ''})로
+    ${DCF.years}년간 늘리고, <b>보수</b>는 성장 0%로 계산합니다.
+    여기에 최근 사업연도 순현금 ${nz(s.net_cash) ? '(미수집, 0으로 계산)' : eok(s.net_cash) + '억원'}(현금성자산+단기금융자산 − 차입금·사채·리스부채)을 더해 주식수로 나눕니다. 둘 다 할인율 ${DCF.discount_rate*100}%, 이후 영구성장률 ${DCF.terminal_growth*100}%이며 안전마진 통과 여부는 보수 값으로 판정합니다.
+    가정에 따라 크게 달라지므로 참고용으로만 보세요.</p>`;
   const fin = D.fin[s.code];
   if (fin && fin.length) {
     const idx = Object.fromEntries(D.fin_cols.map((c, i) => [c, i]));

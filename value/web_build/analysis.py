@@ -1,6 +1,7 @@
 """분석 화면 (web/analysis.html): 종목별 가치투자 지표 표 + 종목별 5년 재무 펼침"""
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from common.queries import analysis_table, fin_annual
@@ -60,13 +61,22 @@ def _data() -> tuple[list[dict], dict, str]:
     if df.empty:
         return [], {}, "-"
     base_date = str(pd.to_datetime(df["base_date"]).max().date())
-    keep = [c[0] for c in COLUMNS] + ["is_financial"]
+    keep = [c[0] for c in COLUMNS] + ["is_financial", "is_fx"]
     df = df[[c for c in keep if c in df.columns]].copy()
     df["is_financial"] = df["is_financial"].astype(int)
+    df["is_fx"] = df["is_fx"].astype(int) if "is_fx" in df else 0
+    fx_codes = set(df.loc[df["is_fx"] == 1, "stock_code"])
 
     fin = fin_annual()
     detail = {}
     if not fin.empty:
+        # 주당 값은 액면분할·병합을 반영한 현재 주식수 기준 값으로 표시
+        for k in ("eps", "bps", "dps"):
+            if f"{k}_adj" in fin:
+                fin[k] = pd.to_numeric(fin[f"{k}_adj"], errors="coerce").fillna(pd.to_numeric(fin[k], errors="coerce"))
+        # 외화 재무제표 회사는 금액·주당 값이 원화가 아니므로 비움 (비율만 표시)
+        money = [k for k, _, t in DETAIL_ROWS if t in ("eok", "int") and k in fin and k != "debt_ratio"]
+        fin.loc[fin["stock_code"].isin(fx_codes), money] = np.nan
         cols = ["stock_code", "fiscal_year"] + [k for k, *_ in DETAIL_ROWS if k in fin.columns]
         for row in records(fin[cols]):
             detail.setdefault(row.pop("stock_code"), []).append(row)
@@ -206,7 +216,7 @@ const BASE_DATE = {json_for_html(base_date)};
     for (const r of view) {{
       const open = openSet.has(r.stock_code);
       out.push(`<tr class="row${{open ? ' open' : ''}}" data-code="${{r.stock_code}}">` + COLS.map((c, i) =>
-        `<td class="${{c.type === 'txt' ? 'txt' : ''}}${{i === 0 ? ' sticky' : ''}}">${{fmt(r[c.k], c.type)}}${{i === 0 && r.is_financial ? '<span class="tag">금융</span>' : ''}}</td>`).join('') + '</tr>');
+        `<td class="${{c.type === 'txt' ? 'txt' : ''}}${{i === 0 ? ' sticky' : ''}}">${{i === 0 ? '<span class="nm" title="' + String(r[c.k] ?? '').replace(/[&<>"]/g, ch => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}}[ch])) + '">' + fmt(r[c.k], c.type) + '</span>' : fmt(r[c.k], c.type)}}${{i === 0 && r.is_financial ? '<span class="tag">금융</span>' : ''}}${{i === 0 && r.is_fx ? '<span class="tag" title="외화 재무제표: 금액 지표는 비우고 PER은 키움 값">외화</span>' : ''}}</td>`).join('') + '</tr>');
       if (open) out.push(detailRow(r.stock_code));
     }}
     document.querySelector('#tbl tbody').innerHTML = out.join('');

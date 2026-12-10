@@ -27,13 +27,14 @@ log = logging.getLogger("value.recommend")
 SAVE_COLS = [
     "stock_code", "base_date", "close_price", "per", "pbr", "per_pbr",
     "fin_years", "fin_last_year", "roe_avg", "roe_min", "debt_ratio", "fcf_plus_years", "fcf_years",
-    "op_margin_avg", "op_margin_min", "eps_cagr", "eps_up_ratio", "revenue_cagr",
-    "owner_earnings", "growth_rate", "intrinsic_value", "margin_of_safety",
+    "op_margin_avg", "op_margin_min", "eps_cagr", "eps_up_ratio", "revenue_cagr", "fcf_cagr",
+    "oe_avg3", "oe_last", "recent_decline", "owner_earnings", "net_cash", "growth_rate",
+    "intrinsic_value", "intrinsic_value_cons", "margin_of_safety", "margin_of_safety_base", "value_trap_warn", "is_fx",
     *CRITERIA_LABELS, "pass_count", "quality_score", "value_score", "total_score",
     "is_recommended", "excluded_reason",
 ]
 ROUND2 = ["per", "pbr", "per_pbr", "roe_avg", "roe_min", "debt_ratio", "op_margin_avg", "op_margin_min",
-          "eps_cagr", "revenue_cagr", "growth_rate", "margin_of_safety", "quality_score", "value_score",
+          "eps_cagr", "revenue_cagr", "fcf_cagr", "growth_rate", "margin_of_safety", "margin_of_safety_base", "quality_score", "value_score",
           "total_score"]
 
 
@@ -56,7 +57,28 @@ def ensure_recommend_schema(conn) -> None:
         for stmt in "\n".join(lines).split(";"):
             if stmt.strip():
                 cur.execute(stmt)
+        # 이미 만들어진 테이블에 나중에 추가된 컬럼 보강
+        cur.execute("SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'vi_recommend_score'")
+        have = {r["COLUMN_NAME"] for r in cur.fetchall()}
+        for col, ddl in ADDED_COLUMNS:
+            if col not in have:
+                cur.execute(f"ALTER TABLE vi_recommend_score ADD COLUMN {col} {ddl}")
     conn.commit()
+
+
+# 2026-12-09 내재가치 보수화로 추가된 컬럼 (recommend_schema.sql 에도 같은 정의가 있음)
+ADDED_COLUMNS = [
+    ("fcf_cagr", "DECIMAL(10,2) NULL COMMENT 'FCF 연평균 성장률(%)' AFTER revenue_cagr"),
+    ("oe_avg3", "BIGINT NULL COMMENT '최근 3년 평균 FCF(원)' AFTER fcf_cagr"),
+    ("oe_last", "BIGINT NULL COMMENT '최근 1년 FCF(원)' AFTER oe_avg3"),
+    ("recent_decline", "TINYINT(1) NOT NULL DEFAULT 0 COMMENT '최근 1년 EPS 감소' AFTER oe_last"),
+    ("net_cash", "BIGINT NULL COMMENT '순현금(원) = 현금성+단기금융 - 차입금·사채·리스' AFTER owner_earnings"),
+    ("intrinsic_value_cons", "BIGINT NULL COMMENT '주당 내재가치 보수(성장 0%)' AFTER intrinsic_value"),
+    ("margin_of_safety_base", "DECIMAL(10,2) NULL COMMENT '안전마진 기본(%)' AFTER margin_of_safety"),
+    ("value_trap_warn", "TINYINT(1) NOT NULL DEFAULT 0 COMMENT '기본 내재가치가 주가 3배 초과' AFTER margin_of_safety_base"),
+    ("is_fx", "TINYINT(1) NOT NULL DEFAULT 0 COMMENT '최근 연도 외화 재무제표(평가 제외)' AFTER value_trap_warn"),
+]
 
 
 def load_daily(days_back: int = 14) -> pd.DataFrame:
@@ -82,9 +104,9 @@ def to_rows(df: pd.DataFrame) -> list[dict]:
     for c in ROUND2:
         out[c] = pd.to_numeric(out[c], errors="coerce").round(2)
     out["eps_up_ratio"] = pd.to_numeric(out["eps_up_ratio"], errors="coerce").round(3)
-    for c in ("close_price", "owner_earnings", "intrinsic_value"):
+    for c in ("close_price", "oe_avg3", "oe_last", "owner_earnings", "net_cash", "intrinsic_value", "intrinsic_value_cons"):
         out[c] = pd.to_numeric(out[c], errors="coerce").round(0)
-    for c in [*CRITERIA_LABELS, "is_recommended"]:
+    for c in [*CRITERIA_LABELS, "is_recommended", "recent_decline", "value_trap_warn", "is_fx"]:
         out[c] = out[c].astype(int)
     out = out.replace([np.inf, -np.inf], np.nan).astype(object).where(out.notna(), None)
     rows = out.to_dict("records")
@@ -93,6 +115,15 @@ def to_rows(df: pd.DataFrame) -> list[dict]:
             if isinstance(v, np.generic):
                 r[k] = v.item()
     return rows
+
+
+def _refresh_home() -> None:
+    """첫 화면 배치 이력(진행 중/완료) 갱신. 실패해도 배치는 계속"""
+    try:
+        from web_build.index import refresh as refresh_home
+        refresh_home()
+    except Exception as e:  # noqa: BLE001
+        log.warning(f"첫 화면 갱신 실패: {e}")
 
 
 def main() -> int:
@@ -122,6 +153,7 @@ def main() -> int:
                     (BATCH_NAME, datetime.now()))
         batch_id = cur.lastrowid
     conn.commit()
+    _refresh_home()
 
     status, message = "failed", ""
     try:
@@ -142,6 +174,7 @@ def main() -> int:
                 (datetime.now(), status, len(result), len(rec), 0, message[:2000], batch_id))
         conn.commit()
         conn.close()
+    _refresh_home()
     log.info(f"추천 배치 종료: {status} {message}")
     return 0 if status == "done" else 1
 

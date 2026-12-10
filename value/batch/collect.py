@@ -15,6 +15,7 @@
 """
 import argparse
 import logging
+import re
 import sys
 from collections import Counter
 from datetime import date, datetime, timedelta
@@ -22,10 +23,24 @@ from datetime import date, datetime, timedelta
 from common.config import DATA_DIR, LOG_DIR, dart_api_key, load_settings
 from common.db import connect, ensure_schema, upsert
 from batch.brokers import KisClient, KiwoomClient, num, returns
-from batch.dart import QUARTER_REPORT, DartClient, DartLimitReached, owner_ytd, parse_statement
+from web_build.index import refresh as refresh_home
+from batch.dart import BS_COLUMNS, QUARTER_REPORT, DartClient, DartLimitReached, owner_ytd, parse_balance, parse_statement
 
 BATCH_NAME = "value_collect"
 FINANCIAL_SECTOR_WORDS = ("은행", "보험", "증권", "금융")
+# 키움 '금융' 업종에는 일반 지주회사(LG, SK, 동아제약 등)도 들어 있음.
+# DART 업종코드가 지주회사·기타금융(64992, 649, 64999)이면서 이름이 금융회사가 아니면 금융업에서 뺌.
+HOLDING_INDUTY = ("64992", "649", "64999")
+FIN_NAME_RE = re.compile("금융|신한지주|은행|보험|증권|카드|캐피탈|인베스트|투자|창투|벤처|신탁|저축|파이낸셜|IB|파트너스|에셋|인프라"
+                         "|컴퍼니케이|한패스")
+
+
+def financial_flag(sector: str | None, name: str, induty_code: str | None) -> int:
+    if not any(w in (sector or "") for w in FINANCIAL_SECTOR_WORDS):
+        return 0
+    if induty_code in HOLDING_INDUTY and not FIN_NAME_RE.search(name or ""):
+        return 0
+    return 1
 EOK = 100_000_000
 
 log = logging.getLogger("value")
@@ -102,9 +117,13 @@ def build_universe(kiwoom: KiwoomClient, settings: dict, codes: list[str] | None
 
 
 def save_master(conn, stocks: list[dict], full_run: bool) -> None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT stock_code, induty_code FROM vi_stock_master WHERE induty_code IS NOT NULL")
+        induty = {r["stock_code"]: r["induty_code"] for r in cur.fetchall()}
     upsert(conn, "vi_stock_master",
            [{"stock_code": s["code"], "stock_name": s["name"], "market": s["market"], "sector_name": s["sector"],
-             "is_financial": s["is_financial"], "is_active": 1} for s in stocks],
+             "is_financial": financial_flag(s["sector"], s["name"], induty.get(s["code"])), "is_active": 1}
+            for s in stocks],
            ["stock_code"])
     if full_run and stocks:
         codes = [s["code"] for s in stocks]
@@ -263,8 +282,8 @@ def collect_dart(conn, dart: DartClient, stocks: list[dict], settings: dict) -> 
                         continue
                     fs_div, rows = result
                     parsed = parse_statement(rows)
-                    if (code, year) in existing:  # 한투 값이 있으면 현금흐름만 채움
-                        row = {k: parsed[k] for k in ("operating_cf", "capex", "fcf", "rcept_no")}
+                    if (code, year) in existing:  # 한투 값이 있으면 현금흐름·현금/차입금만 채움
+                        row = {k: parsed[k] for k in ("operating_cf", "capex", "fcf", "rcept_no", "currency", *BS_COLUMNS)}
                     else:                         # 한투 값이 없으면 DART 값 전체 사용
                         row = {"fs_div": fs_div, **parsed}
                     row["dps"] = dart.dividend_per_share(corp_code, year)
@@ -285,6 +304,86 @@ def collect_dart(conn, dart: DartClient, stocks: list[dict], settings: dict) -> 
         log.warning(note)
     conn.commit()
     log.info(f"[DART] 완료: 저장 {saved}, 오류 {errors}, 호출 {dart.calls}")
+    return saved, errors, note
+
+
+def refresh_financial_flags(conn, dart: DartClient) -> int:
+    """금융 업종 종목의 DART 업종코드를 받아 두고(처음 한 번만) 금융업 여부를 다시 판정. 받은 건수 반환"""
+    corp_map = None
+    fetched = 0
+    with conn.cursor() as cur:
+        cur.execute("SELECT stock_code, stock_name, sector_name, corp_code, induty_code FROM vi_stock_master "
+                    "WHERE is_active=1 AND sector_name LIKE %s", ("%금융%",))
+        rows = cur.fetchall()
+    for r in rows:
+        if r["induty_code"] is None:
+            corp_code = r["corp_code"]
+            if not corp_code:
+                corp_map = corp_map or dart.corp_codes(DATA_DIR / "corpCode.zip")
+                corp_code = corp_map.get(r["stock_code"])
+            if not corp_code:
+                continue
+            r["induty_code"] = dart.company(corp_code)["induty_code"]
+            fetched += 1
+        with conn.cursor() as cur:
+            cur.execute("UPDATE vi_stock_master SET induty_code=%s, is_financial=%s WHERE stock_code=%s",
+                        (r["induty_code"], financial_flag(r["sector_name"], r["stock_name"], r["induty_code"]),
+                         r["stock_code"]))
+    conn.commit()
+    log.info(f"[금융업 판정] 금융 업종 {len(rows)}종목, 업종코드 조회 {fetched}건")
+    return fetched
+
+
+def collect_dart_bs(conn, dart: DartClient, stocks: list[dict], settings: dict) -> tuple[int, int, str]:
+    """이미 받은 종목의 최근 사업연도에 현금·차입금(재무상태표) 항목만 채움. 한 번 채우면 다시 받지 않음"""
+    retry_days = int(settings.get("fin", {}).get("nodata_retry_days", 7))
+    corp_map = dart.corp_codes(DATA_DIR / "corpCode.zip")
+    null_all = " AND ".join(f"{c} IS NULL" for c in BS_COLUMNS)
+    with conn.cursor() as cur:
+        cur.execute(f"""SELECT f.stock_code, f.fiscal_year,
+                               ({null_all}) AS empty, (f.currency IS NULL) AS no_cur
+                        FROM vi_fin_annual f
+                        JOIN (SELECT stock_code, MAX(fiscal_year) y FROM vi_fin_annual GROUP BY stock_code) m
+                          ON m.stock_code = f.stock_code AND m.y = f.fiscal_year""")
+        latest = {r["stock_code"]: r["fiscal_year"] for r in cur.fetchall() if r["empty"] or r["no_cur"]}
+    # 현금·차입금이나 통화가 비어 있는 최근 연도만. 통화는 12-10 추가(외화 재무제표 구분용)
+    done = recent_logs(conn, "DART_BS", ("nodata", "error"), retry_days)
+
+    saved = errors = 0
+    note = ""
+    sets = ", ".join(f"{c}=%s" for c in (*BS_COLUMNS, "currency"))
+    try:
+        for i, s in enumerate(stocks, 1):
+            code = s["code"]
+            year = latest.get(code)
+            corp_code = corp_map.get(code)
+            if year is None or not corp_code or (code, year) in done:
+                continue
+            try:
+                result = dart.annual_statement(corp_code, year)
+                if result is None:
+                    fetch_log(conn, "DART_BS", code, year, "nodata")
+                    continue
+                bal = parse_balance(result[1])
+                currency = (result[1][0].get("currency") or "").strip().upper() or "KRW"
+                with conn.cursor() as cur:
+                    cur.execute(f"UPDATE vi_fin_annual SET {sets} WHERE stock_code=%s AND fiscal_year=%s",
+                                (*[bal[c] for c in BS_COLUMNS], currency, code, year))
+                fetch_log(conn, "DART_BS", code, year, "ok" if any(v is not None for v in bal.values()) else "nodata")
+                saved += 1
+            except DartLimitReached:
+                raise
+            except Exception as e:
+                errors += 1
+                fetch_log(conn, "DART_BS", code, year, "error", str(e))
+                log.warning(f"  {s['name']}({code}) {year} DART 재무상태표 실패: {e}")
+            if i % 200 == 0:
+                log.info(f"[DART 현금·차입금] {i}/{len(stocks)} (저장 {saved}, 오류 {errors}, 호출 {dart.calls})")
+    except DartLimitReached as e:
+        note = f"{e}. 현금·차입금 남은 종목은 다음 배치에서 이어서 채웁니다."
+        log.warning(note)
+    conn.commit()
+    log.info(f"[DART 현금·차입금] 완료: 저장 {saved}, 오류 {errors}, 호출 {dart.calls}")
     return saved, errors, note
 
 
@@ -407,13 +506,62 @@ def collect_dart_ttm(conn, dart: DartClient, stocks: list[dict], settings: dict)
     return saved, errors, note
 
 
+# ---------------------------------------------------------------------- 주당 값 분할 조정
+SPLIT_RATIOS = (2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 50, 100)
+SPLIT_TOLERANCE = 0.06
+
+
+def split_factor(listed_shares, net_income, eps) -> float:
+    """현재 상장주식수 / 그 해 주식수(지배순이익 / EPS). 분할·병합·무상증자 비율에 가까울 때만 그 비율, 아니면 1"""
+    try:
+        listed, ni, e = float(listed_shares), float(net_income), float(eps)
+    except (TypeError, ValueError):
+        return 1.0
+    # 손실 연도는 EPS 반올림·중단영업 차이로 비율이 흔들려 조정하지 않음 (흑자 연도만)
+    if not listed or ni <= 0 or e < 1:
+        return 1.0
+    implied = ni / e
+    if implied <= 0:
+        return 1.0
+    raw = listed / implied
+    for r in SPLIT_RATIOS:
+        for c in (r, 1 / r):
+            if abs(raw / c - 1) <= SPLIT_TOLERANCE:
+                return c
+    return 1.0
+
+
+def adjust_per_share(conn) -> int:
+    """연간 EPS·BPS·주당배당금을 현재 주식수 기준으로 조정해 *_adj 에 저장. 조정된 행 수 반환"""
+    with conn.cursor() as cur:
+        cur.execute("""SELECT f.stock_code, f.fiscal_year, f.eps, f.bps, f.dps, f.net_income_owner, d.listed_shares
+                       FROM vi_fin_annual f
+                       LEFT JOIN (SELECT d.stock_code, d.listed_shares FROM vi_stock_daily d
+                                  JOIN (SELECT stock_code, MAX(base_date) bd FROM vi_stock_daily GROUP BY stock_code) x
+                                    ON x.stock_code = d.stock_code AND x.bd = d.base_date) d
+                         ON d.stock_code = f.stock_code""")
+        rows = cur.fetchall()
+    updates, changed = [], 0
+    for r in rows:
+        f = split_factor(r["listed_shares"], r["net_income_owner"], r["eps"])
+        changed += f != 1.0
+        adj = [None if r[k] is None else round(float(r[k]) / f, 2) for k in ("eps", "bps", "dps")]
+        updates.append((round(f, 6), *adj, r["stock_code"], r["fiscal_year"]))
+    with conn.cursor() as cur:
+        cur.executemany("UPDATE vi_fin_annual SET share_factor=%s, eps_adj=%s, bps_adj=%s, dps_adj=%s "
+                        "WHERE stock_code=%s AND fiscal_year=%s", updates)
+    conn.commit()
+    log.info(f"[주당 값 조정] {len(rows)}행 중 분할·병합 조정 {changed}행")
+    return changed
+
+
 def update_div_yield(conn, base_date: date) -> None:
-    """최근 사업연도 주당배당금 / 종가 (0~100% 밖의 값은 단위 오류로 보고 비움)"""
+    """최근 사업연도 주당배당금(분할 조정) / 종가 (0~100% 밖의 값은 단위 오류로 보고 비움)"""
     with conn.cursor() as cur:
         cur.execute(
             """
             UPDATE vi_stock_daily d
-            JOIN (SELECT f.stock_code, f.dps FROM vi_fin_annual f
+            JOIN (SELECT f.stock_code, COALESCE(f.dps_adj, f.dps) AS dps FROM vi_fin_annual f
                   JOIN (SELECT stock_code, MAX(fiscal_year) AS y FROM vi_fin_annual
                         WHERE dps IS NOT NULL GROUP BY stock_code) x
                     ON x.stock_code = f.stock_code AND x.y = f.fiscal_year) v
@@ -447,6 +595,7 @@ def main() -> int:
                     (BATCH_NAME, datetime.now()))
         batch_id = cur.lastrowid
     conn.commit()
+    refresh_home()  # 첫 화면에 "진행 중" 표시
 
     status, notes, total, ok, fail = "failed", [], 0, 0, 0
     try:
@@ -464,7 +613,8 @@ def main() -> int:
             ok, fail, base_date = collect_daily(conn, kiwoom, kis, stocks)
         if not args.skip_daily:
             collect_index_returns(conn, kis)
-        if not args.skip_fin:
+        # 한투 재무 API는 OPSQ0001 로 계속 실패해 DART 로 대체함. config.yaml fin.use_kis: true 일 때만 시도
+        if not args.skip_fin and settings.get("fin", {}).get("use_kis", False):
             saved, errors = collect_kis_fin(conn, kis, stocks, settings)
             notes.append(f"한투 재무 {saved}행(오류 {errors})")
         if not args.skip_dart:
@@ -473,13 +623,21 @@ def main() -> int:
                 dcfg = settings.get("dart", {})
                 total_limit = int(dcfg.get("daily_call_limit", 18000))
                 ttm_limit = min(int(dcfg.get("ttm_call_limit", 6000)), total_limit)
+                refresh_financial_flags(conn, DartClient(key, dcfg.get("sleep_sec", 0.1), 500))
                 # TTM 을 먼저 일부 한도로 받고, 남은 한도로 연간 재무(현금흐름·배당)를 받음
                 dart_q = DartClient(key, dcfg.get("sleep_sec", 0.1), ttm_limit)
                 saved, errors, note = collect_dart_ttm(conn, dart_q, stocks, settings)
                 notes.append(f"DART TTM {saved}건(오류 {errors}, 호출 {dart_q.calls})")
                 if note:
                     notes.append(note)
-                dart = DartClient(key, dcfg.get("sleep_sec", 0.1), max(total_limit - dart_q.calls, 1))
+                # 이미 받은 종목의 최근 연도 현금·차입금 채우기 (한도 일부만 사용)
+                bs_limit = max(min(int(dcfg.get("bs_call_limit", 4000)), total_limit - dart_q.calls), 1)
+                dart_b = DartClient(key, dcfg.get("sleep_sec", 0.1), bs_limit)
+                saved, errors, note = collect_dart_bs(conn, dart_b, stocks, settings)
+                notes.append(f"DART 현금·차입금 {saved}건(오류 {errors}, 호출 {dart_b.calls})")
+                if note:
+                    notes.append(note)
+                dart = DartClient(key, dcfg.get("sleep_sec", 0.1), max(total_limit - dart_q.calls - dart_b.calls, 1))
                 saved, errors, note = collect_dart(conn, dart, stocks, settings)
                 notes.append(f"DART {saved}건(오류 {errors}, 호출 {dart.calls})")
                 if note:
@@ -487,6 +645,7 @@ def main() -> int:
             else:
                 notes.append("DART_API_KEY 없음: 현금흐름 수집 생략")
                 log.warning("value/.env 에 DART_API_KEY 가 없어 현금흐름·배당 수집을 건너뜁니다.")
+        adjust_per_share(conn)
         if base_date:
             update_div_yield(conn, base_date)
         status = "done"
@@ -505,6 +664,7 @@ def main() -> int:
             conn.commit()
         finally:
             conn.close()
+    refresh_home()  # 수집 완료 표시
     log.info(f"배치 종료: {status} {message}")
     return 0 if status == "done" else 1
 

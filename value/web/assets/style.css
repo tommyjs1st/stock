@@ -32,6 +32,8 @@ table.data tr.row.open { background:#e7f0fb; }
 table.data td.sticky, table.data th.sticky { position:sticky; left:0; background:inherit; z-index:1; }
 table.data th.sticky { z-index:3; background:var(--soft); }
 tr.row td.sticky { background:#fff; }
+/* 종목명 열 폭 제한: 긴 이름(ETF 등)은 말줄임, 마우스를 올리면 전체 이름 */
+table.data td.sticky .nm { display:inline-block; max-width:240px; overflow:hidden; text-overflow:ellipsis; vertical-align:bottom; }
 tr.row:hover td.sticky, tr.row.open td.sticky { background:inherit; }
 .neg { color:var(--down); } .pos { color:var(--up); }
 .muted { color:var(--muted); }
@@ -44,3 +46,6 @@ table.mini th:first-child, table.mini td:first-child { text-align:left; color:va
 .groups { display:flex; gap:6px; margin:0 0 8px; flex-wrap:wrap; }
 .groups button { padding:4px 12px; border:1px solid var(--line); border-radius:14px; background:#fff; cursor:pointer; font-size:13px; }
 .groups button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+/* 첫 화면 배치 이력: 진행 중 */
+.running { color:var(--accent); font-weight:600; }
+tr.running-row td { background:#f0f6ff; }

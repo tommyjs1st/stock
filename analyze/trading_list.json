@@ -1,24 +1,120 @@
 [
   {
-    "code": "035420",
-    "name": "NAVER",
+    "code": "000100",
+    "name": "유한양행",
     "score": 3,
     "signals": [
       "RSI매수신호",
       "볼린저밴드내위치",
       "외국인강력매수"
     ],
-    "price": 162800.0,
-    "volume": 72686,
+    "price": 78900.0,
+    "volume": 17335,
     "foreign_netbuy": [
-      77163,
-      90100,
-      23714
+      59838,
+      73255,
+      22460
     ],
     "filter_status": "절대조건통과",
     "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-12-09 09:20:23",
-    "saved_at": "2026-12-09T09:22:27.719328",
+    "analysis_date": "2026-12-10 09:20:55",
+    "saved_at": "2026-12-10T09:22:40.066481",
+    "absolute_filter_applied": true,
+    "ma5_below_ma20_confirmed": true,
+    "foreign_selling_excluded": true
+  },
+  {
+    "code": "214450",
+    "name": "파마리서치",
+    "score": 3,
+    "signals": [
+      "RSI매수신호",
+      "볼린저밴드내위치",
+      "외국인강력매수"
+    ],
+    "price": 251500.0,
+    "volume": 5331,
+    "foreign_netbuy": [
+      8027,
+      17850,
+      20115
+    ],
+    "filter_status": "절대조건통과",
+    "filter_reason": "절대조건 모두 통과",
+    "analysis_date": "2026-12-10 09:21:26",
+    "saved_at": "2026-12-10T09:22:40.066512",
+    "absolute_filter_applied": true,
+    "ma5_below_ma20_confirmed": true,
+    "foreign_selling_excluded": true
+  },
+  {
+    "code": "026960",
+    "name": "동서",
+    "score": 3,
+    "signals": [
+      "RSI매수신호",
+      "볼린저밴드내위치",
+      "외국인강력매수"
+    ],
+    "price": 26100.0,
+    "volume": 7483,
+    "foreign_netbuy": [
+      15963,
+      6825,
+      28858
+    ],
+    "filter_status": "절대조건통과",
+    "filter_reason": "절대조건 모두 통과",
+    "analysis_date": "2026-12-10 09:21:27",
+    "saved_at": "2026-12-10T09:22:40.066519",
+    "absolute_filter_applied": true,
+    "ma5_below_ma20_confirmed": true,
+    "foreign_selling_excluded": true
+  },
+  {
+    "code": "279570",
+    "name": "케이뱅크",
+    "score": 3,
+    "signals": [
+      "RSI매수신호",
+      "MACD돌파직전",
+      "볼린저밴드내위치"
+    ],
+    "price": 5140.0,
+    "volume": 83982,
+    "foreign_netbuy": [
+      94608,
+      59743,
+      -28216
+    ],
+    "filter_status": "절대조건통과",
+    "filter_reason": "절대조건 모두 통과",
+    "analysis_date": "2026-12-10 09:21:47",
+    "saved_at": "2026-12-10T09:22:40.066526",
+    "absolute_filter_applied": true,
+    "ma5_below_ma20_confirmed": true,
+    "foreign_selling_excluded": true
+  },
+  {
+    "code": "007810",
+    "name": "코리아써키트",
+    "score": 3,
+    "signals": [
+      "RSI매수신호",
+      "볼린저밴드내위치",
+      "외국인강력매수"
+    ],
+    "price": 77000.0,
+    "volume": 77105,
+    "foreign_netbuy": [
+      8261,
+      40706,
+      14693
+    ],
+    "filter_status": "절대조건통과",
+    "filter_reason": "절대조건 모두 통과",
+    "analysis_date": "2026-12-10 09:21:54",
+    "saved_at": "2026-12-10T09:22:40.066531",
     "absolute_filter_applied": true,
     "ma5_below_ma20_confirmed": true,
     "foreign_selling_excluded": true

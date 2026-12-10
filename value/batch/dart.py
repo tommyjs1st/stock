@@ -138,6 +138,34 @@ ACCOUNTS = {
 }
 
 
+# 재무상태표 현금·차입금 (순현금 계산용, 원 단위 기말 잔액). (IFRS 계정 ID 후보, 계정명 후보)
+BS_ITEMS = {
+    "cash_equiv": (["ifrs-full_CashAndCashEquivalents", "ifrs_CashAndCashEquivalents"], ["현금및현금성자산", "현금및현금등가물"]),
+    "short_fin_assets": (["dart_ShortTermDepositsNotClassifiedAsCashEquivalents",
+                          "ifrs-full_ShorttermDepositsNotClassifiedAsCashEquivalents"],
+                         ["단기금융상품", "단기금융자산", "단기투자자산"]),
+    # 유동 '차입금'을 한 줄로 쓰는 회사(예: SK하이닉스)는 CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings
+    "short_borrowings": (["ifrs-full_ShorttermBorrowings", "ifrs_ShorttermBorrowings",
+                          "ifrs-full_CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings"], ["단기차입금"]),
+    "long_borrowings": (["ifrs-full_LongtermBorrowings", "dart_LongTermBorrowingsGross",
+                         "ifrs-full_NoncurrentPortionOfNoncurrentLoansReceived"], ["장기차입금"]),
+    "bonds": (["dart_BondsIssued", "ifrs-full_BondsIssued", "ifrs-full_NoncurrentPortionOfNoncurrentBondsIssued"], ["사채"]),
+}
+# 여러 줄을 더하는 항목: 각 묶음에서 하나씩 찾아 합계 (모두 없으면 NULL)
+BS_SUMS = {
+    "current_ltd": [
+        (["ifrs-full_CurrentPortionOfLongtermBorrowings", "dart_CurrentPortionOfLongTermBorrowings"],
+         ["유동성장기부채", "유동성장기차입금"]),
+        (["dart_CurrentPortionOfBonds", "ifrs-full_CurrentPortionOfNoncurrentBondsIssued"], ["유동성사채"]),
+    ],
+    "lease_liab": [
+        (["ifrs-full_CurrentLeaseLiabilities"], ["유동리스부채", "단기리스부채"]),
+        (["ifrs-full_NoncurrentLeaseLiabilities"], ["비유동리스부채", "장기리스부채"]),
+    ],
+}
+BS_COLUMNS = [*BS_ITEMS, *BS_SUMS]
+
+
 def _amount(text) -> float | None:
     if text is None:
         return None
@@ -175,6 +203,27 @@ def _find(rows: list[dict], sj_divs, ids, names) -> float | None:
     return None
 
 
+def _sum_named(rows: list[dict], ids, names) -> float | None:
+    """재무상태표에서 계정 ID 또는 계정명이 맞는 줄을 모두 더함 (유동·비유동에 같은 이름이 있는 경우)"""
+    norm_names = {_norm(n) for n in names}
+    vals = [_amount(r.get("thstrm_amount")) for r in rows
+            if r.get("sj_div") == "BS" and (r.get("account_id") in ids or _norm(r.get("account_nm")) in norm_names)]
+    vals = [v for v in vals if v is not None]
+    return sum(vals) if vals else None
+
+
+def parse_balance(rows: list[dict]) -> dict:
+    """재무상태표 현금·차입금 항목 (원, 정수). 없으면 None"""
+    v = {key: _find(rows, ("BS",), ids, names) for key, (ids, names) in BS_ITEMS.items()}
+    for key, parts in BS_SUMS.items():
+        found = [_find(rows, ("BS",), ids, names) for ids, names in parts]
+        found = [x for x in found if x is not None]
+        v[key] = sum(found) if found else None
+    if v["lease_liab"] is None:  # 유동/비유동 구분 없이 '리스부채'로만 표시한 회사
+        v["lease_liab"] = _sum_named(rows, ["ifrs-full_LeaseLiabilities"], ["리스부채"])
+    return {k: (int(x) if x is not None else None) for k, x in v.items()}
+
+
 def _pct(num, den) -> float | None:
     if num is None or not den:
         return None
@@ -203,6 +252,8 @@ def parse_statement(rows: list[dict]) -> dict:
                 "total_liabilities", "total_equity", "equity_owner", "operating_cf", "capex", "fcf"):
         if v[key] is not None:
             v[key] = int(v[key])
+    v.update(parse_balance(rows))
+    v["currency"] = ((rows[0].get("currency") or "").strip().upper() or None) if rows else None
     v["rcept_no"] = rows[0].get("rcept_no") if rows else None
     return v
 

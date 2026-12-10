@@ -43,6 +43,11 @@ def fin_summary(fin: pd.DataFrame) -> pd.DataFrame:
     fin = fin.sort_values(["stock_code", "fiscal_year"])
     num_cols = ["roe", "debt_ratio", "op_margin", "operating_cf", "fcf", "revenue", "eps", "net_income_owner"]
     fin[num_cols] = fin[num_cols].apply(pd.to_numeric, errors="coerce")
+    # 액면분할·병합 이후에도 맞도록 현재 주식수 기준 EPS 사용 (eps_adj 가 아직 없으면 원래 값)
+    eps_adj = pd.to_numeric(fin["eps_adj"], errors="coerce") if "eps_adj" in fin else pd.Series(np.nan, index=fin.index)
+    fin["eps_cur"] = eps_adj.fillna(fin["eps"])
+    if "currency" not in fin:
+        fin["currency"] = None
 
     latest = fin.groupby("stock_code").tail(1).set_index("stock_code")
     g = fin.groupby("stock_code")
@@ -53,7 +58,8 @@ def fin_summary(fin: pd.DataFrame) -> pd.DataFrame:
         "op_margin": latest["op_margin"],
         "operating_cf": latest["operating_cf"],
         "fcf": latest["fcf"],
-        "eps_annual": latest["eps"],
+        "eps_annual": latest["eps_cur"],
+        "fin_currency": latest["currency"],
         "ni_annual": latest["net_income_owner"],
         "roe_avg": g["roe"].mean().round(2),
         "roe_min": g["roe"].min(),
@@ -86,7 +92,17 @@ def analysis_table() -> pd.DataFrame:
     df["operating_cf_eok"] = (pd.to_numeric(df.get("operating_cf"), errors="coerce") / 1e8).round(0)
     df["fcf_eok"] = (pd.to_numeric(df.get("fcf"), errors="coerce") / 1e8).round(0)
     df["is_financial"] = df["is_financial"].fillna(0).astype(bool)
+    # 외화(USD·CNY 등) 재무제표 회사: 원화 금액·EPS 가 아니므로 금액 지표는 비우고 PER 은 키움 값 사용
+    cur = df["fin_currency"] if "fin_currency" in df else pd.Series(None, index=df.index)
+    df["is_fx"] = cur.notna() & (cur.astype(str).str.upper() != "KRW")
+    fx_blank = ["operating_cf", "fcf", "operating_cf_eok", "fcf_eok", "ni_annual", "eps_annual"]
+    df.loc[df["is_fx"], [c for c in fx_blank if c in df]] = np.nan
     df = add_valuation(df)
+    fx = df["is_fx"]
+    df.loc[fx, "per_annual"] = df.loc[fx, "per"]
+    df.loc[fx, "per_ttm"] = np.nan
+    df.loc[fx, "per_vs_sector"] = ((_safe_div(df["per_annual"], df["sector_per"]) - 1) * 100).where(
+        df["per_annual"] > 0).round(1)[fx]
     return df.sort_values("market_cap", ascending=False)
 
 

@@ -6,7 +6,13 @@
 점수 구성 (100점)
   좋은 회사인가(60): ROE 20, 부채비율 10, FCF 10, 영업이익률 10, EPS 성장 10
   싼 가격인가(40):   PER·PBR 20, 안전마진 20
-내재가치는 최근 3년 평균 FCF 를 기준으로 한 단순 할인 계산(DCF) 추정치입니다.
+내재가치는 FCF 를 기준으로 한 단순 할인 계산(DCF) 추정치이며 두 가지로 계산합니다.
+  기본: 기준 FCF 를 성장률(EPS·매출·FCF 성장률 중 최저, 0~5%, 최근 1년 EPS 감소 시 0%)로 10년 성장
+  보수: 같은 기준 FCF 에 성장률 0%
+  기준 FCF = min(최근 3년 평균 FCF, 최근 1년 FCF)
+두 값 모두 최근 사업연도 순현금(현금성자산+단기금융자산 − 차입금·사채·리스부채)을 더해 주당으로 나눕니다
+(재무상태표 7개 항목이 모두 비어 있으면 미수집으로 보고 순현금 0).
+안전마진 판정은 보수 값 기준이고, 기본 내재가치가 주가의 3배를 넘으면 '실적 꺾임 위험' 경고를 붙입니다.
 """
 from __future__ import annotations
 
@@ -31,9 +37,10 @@ DEFAULT_CRITERIA: dict = {
 DCF = {
     "discount_rate": 0.10,      # 할인율
     "terminal_growth": 0.025,   # 11년차 이후 영구 성장률
-    "max_growth": 0.08,         # 1~10년차 성장률 상한
+    "max_growth": 0.05,         # 1~10년차 성장률 상한
     "years": 10,
     "oe_years": 3,              # FCF 평균을 낼 최근 연수
+    "trap_ratio": 3.0,          # 기본 내재가치 / 주가 가 이 값을 넘으면 경고
 }
 
 CRITERIA_LABELS = {
@@ -47,7 +54,9 @@ CRITERIA_LABELS = {
 }
 METRIC_COLS = ["fin_years", "fin_last_year", "roe_avg", "roe_min", "debt_ratio", "fcf_plus_years",
                "fcf_years", "op_margin_avg", "op_margin_min", "eps_cagr", "eps_up_ratio",
-               "revenue_cagr", "owner_earnings"]
+               "revenue_cagr", "fcf_cagr", "oe_avg3", "oe_last", "recent_decline", "owner_earnings", "net_cash", "is_fx"]
+CASH_COLS = ["cash_equiv", "short_fin_assets"]
+DEBT_COLS = ["short_borrowings", "current_ltd", "long_borrowings", "bonds", "lease_liab"]
 QUALITY_KEYS = ["pass_roe", "pass_debt", "pass_fcf", "pass_margin", "pass_eps"]
 VALUE_KEYS = ["pass_price", "pass_mos"]
 
@@ -65,7 +74,11 @@ def _cagr(first: float, last: float, years: int) -> float:
 
 def _stock_metrics(fin: pd.DataFrame) -> dict:
     fin = fin.sort_values("fiscal_year")
-    roe, opm, fcf, eps, rev = (_num(fin[c]) for c in ("roe", "op_margin", "fcf", "eps", "revenue"))
+    roe, opm, fcf, rev = (_num(fin[c]) for c in ("roe", "op_margin", "fcf", "revenue"))
+    # 액면분할·병합 뒤에도 맞도록 현재 주식수 기준 EPS(eps_adj) 우선, 없으면 원래 EPS
+    eps = _num(fin["eps"])
+    if "eps_adj" in fin:
+        eps = _num(fin["eps_adj"]).fillna(eps)
     years = fin["fiscal_year"].astype(int)
 
     eps_valid = fin.assign(eps=eps).dropna(subset=["eps"])
@@ -77,7 +90,23 @@ def _stock_metrics(fin: pd.DataFrame) -> dict:
             return np.nan
         return _cagr(df[col].iloc[0], df[col].iloc[-1], int(df["fiscal_year"].iloc[-1] - df["fiscal_year"].iloc[0]))
 
-    oe = fcf.dropna().tail(DCF["oe_years"])
+    fcf_valid = fin.assign(fcf=fcf).dropna(subset=["fcf"])
+    oe = fcf_valid["fcf"].tail(DCF["oe_years"])
+    oe_avg3 = oe.mean() if len(oe) else np.nan
+    oe_last = oe.iloc[-1] if len(oe) else np.nan
+    # 최근 1년 이익 감소: EPS 가 전년보다 줄었으면 성장률 0% 로 봄 (FCF 는 해마다 변동이 커서 제외)
+    eps_drop = len(eps_valid) >= 2 and eps_valid["eps"].iloc[-1] < eps_valid["eps"].iloc[-2]
+    # 순현금: 최근 사업연도 기말. 계정이 없으면(NULL) 0, 7개 모두 NULL 이면 미수집(NaN)
+    last = fin.iloc[-1]
+    # 최근 사업연도 재무제표 통화가 원화가 아니면(외화 재무제표) 금액 비교가 안 되므로 평가 제외
+    cur = last.get("currency")
+    is_fx = isinstance(cur, str) and cur.strip() != "" and cur.strip().upper() != "KRW"
+    bs = {c: pd.to_numeric(last.get(c), errors="coerce") for c in CASH_COLS + DEBT_COLS}
+    if all(pd.isna(v) for v in bs.values()):
+        net_cash = np.nan
+    else:
+        net_cash = sum(0 if pd.isna(bs[c]) else bs[c] for c in CASH_COLS) \
+            - sum(0 if pd.isna(bs[c]) else bs[c] for c in DEBT_COLS)
     return {
         "fin_years": int(years.nunique()),
         "fin_last_year": int(years.max()),
@@ -91,19 +120,28 @@ def _stock_metrics(fin: pd.DataFrame) -> dict:
         "eps_cagr": cagr_of(eps_valid, "eps"),
         "eps_up_ratio": (eps_diff > 0).mean() if len(eps_diff) else np.nan,
         "revenue_cagr": cagr_of(rev_valid, "revenue"),
-        "owner_earnings": oe.mean() if len(oe) else np.nan,
+        "fcf_cagr": cagr_of(fcf_valid, "fcf"),
+        "oe_avg3": oe_avg3,
+        "oe_last": oe_last,
+        "recent_decline": bool(eps_drop),
+        "owner_earnings": np.nanmin([oe_avg3, oe_last]) if len(oe) else np.nan,
+        "net_cash": net_cash,
+        "is_fx": bool(is_fx),
     }
 
 
-def intrinsic_value_per_share(owner_earnings: float, growth_pct: float, shares: float) -> float:
-    """최근 평균 FCF 를 10년간 growth 로 늘리고 할인율로 깎은 값 + 영구가치, 주당 환산"""
+def intrinsic_value_per_share(owner_earnings: float, growth_pct: float, shares: float,
+                              net_cash: float = 0.0) -> float:
+    """기준 FCF 를 10년간 growth 로 늘리고 할인율로 깎은 값 + 영구가치 + 순현금, 주당 환산
+    (FCF 가 0 이하이면 현금만으로 가치를 매기지 않고 NaN)"""
     if not (owner_earnings and owner_earnings > 0 and shares and shares > 0):
         return np.nan
     r, tg, n = DCF["discount_rate"], DCF["terminal_growth"], DCF["years"]
     g = 0.0 if pd.isna(growth_pct) else min(max(growth_pct / 100, 0.0), DCF["max_growth"])
     pv = sum(owner_earnings * (1 + g) ** t / (1 + r) ** t for t in range(1, n + 1))
     terminal = owner_earnings * (1 + g) ** n * (1 + tg) / (r - tg) / (1 + r) ** n
-    return (pv + terminal) / shares
+    nc = 0.0 if pd.isna(net_cash) else net_cash
+    return max(pv + terminal + nc, 0.0) / shares  # 순차입금이 더 크면 0
 
 
 def compute_metrics(daily: pd.DataFrame, fin: pd.DataFrame) -> pd.DataFrame:
@@ -122,16 +160,26 @@ def compute_metrics(daily: pd.DataFrame, fin: pd.DataFrame) -> pd.DataFrame:
 
     df = d.merge(m, on="stock_code", how="left")
     df["is_financial"] = df["is_financial"].fillna(0).astype(int).astype(bool)
+    df["is_fx"] = df["is_fx"].fillna(False).astype(bool)
 
-    # 성장률은 EPS·매출 CAGR 중 낮은 값(보수적), 0~8% 로 제한
-    growth = df[["eps_cagr", "revenue_cagr"]].min(axis=1, skipna=True)
-    df["growth_rate"] = growth.clip(lower=0, upper=DCF["max_growth"] * 100)
-    df["intrinsic_value"] = [
-        intrinsic_value_per_share(oe, g, sh)
-        for oe, g, sh in zip(df["owner_earnings"], df["growth_rate"], df["listed_shares"])
+    # 성장률: EPS·매출·FCF CAGR 중 가장 낮은 값, 0~5% 로 제한, 최근 이익 감소면 0%
+    growth = df[["eps_cagr", "revenue_cagr", "fcf_cagr"]].min(axis=1, skipna=True)
+    growth = growth.clip(lower=0, upper=DCF["max_growth"] * 100)
+    df["recent_decline"] = df["recent_decline"].fillna(False).astype(bool)
+    df["growth_rate"] = growth.where(~df["recent_decline"], 0.0)
+    df["intrinsic_value"] = [  # 기본
+        intrinsic_value_per_share(oe, g, sh, nc)
+        for oe, g, sh, nc in zip(df["owner_earnings"], df["growth_rate"], df["listed_shares"], df["net_cash"])
     ]
-    iv = df["intrinsic_value"]
-    df["margin_of_safety"] = np.where(iv > 0, (1 - df["close_price"] / iv) * 100, np.nan)
+    df["intrinsic_value_cons"] = [  # 보수 (성장 0%)
+        intrinsic_value_per_share(oe, 0.0, sh, nc)
+        for oe, sh, nc in zip(df["owner_earnings"], df["listed_shares"], df["net_cash"])
+    ]
+    price = df["close_price"]
+    iv, ivc = df["intrinsic_value"], df["intrinsic_value_cons"]
+    df["margin_of_safety_base"] = np.where(iv > 0, (1 - price / iv) * 100, np.nan)
+    df["margin_of_safety"] = np.where(ivc > 0, (1 - price / ivc) * 100, np.nan)  # 판정용(보수)
+    df["value_trap_warn"] = (iv > price * DCF["trap_ratio"]).fillna(False)
     df["per_pbr"] = np.where((df["per"] > 0) & (df["pbr"] > 0), df["per"] * df["pbr"], np.nan)
     return df
 
@@ -153,6 +201,7 @@ def evaluate(metrics: pd.DataFrame, criteria: dict | None = None) -> pd.DataFram
     reason[df["fin_years"].fillna(0) < c["min_fin_years"]] = f"재무 {c['min_fin_years']}년 미만"
     if c["exclude_financial"]:
         reason[df["is_financial"]] = "금융업"
+    reason[df["is_fx"]] = "외화 재무제표"
     df["excluded_reason"] = reason.where(reason != "", None)
 
     # 기준별 통과
