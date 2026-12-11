@@ -55,6 +55,19 @@ def page(title: str, active: str, body: str, extra_head: str = "", scripts: str 
 """
 
 
+def region_tabs(screen: str, region=None) -> str:
+    """분석·추천 화면 위 "국내 | 미국 | 버핏 보유" 전환 탭.
+    screen: 'analysis' / 'recommend', region: common.region.Region (None 이면 버핏 보유 화면)"""
+    from common.region import REGIONS
+    links = "".join(
+        '<a href="{}{}.php"{}>{}</a>'.format(screen, r.suffix, ' class="on"' if region is not None and r.key == region.key else "",
+                                             esc(r.label))
+        for r in REGIONS.values()
+    )
+    links += '<a href="buffett.php"{}>버핏 보유</a>'.format(' class="on"' if region is None else "")
+    return f'<nav class="region-tabs">{links}</nav>'
+
+
 def _default(o):
     if isinstance(o, Decimal):
         return float(o)

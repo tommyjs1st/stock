@@ -7,6 +7,7 @@ DB 의 최근 일별 지표(vi_stock_daily) + 최근 5년 재무(vi_fin_annual) 
 사용법 (value 폴더에서):
   .venv/bin/python -m batch.recommend
   .venv/bin/python -m batch.recommend --dry-run     # 저장하지 않고 결과 상위만 출력
+  .venv/bin/python -m batch.recommend --region us   # 미국(S&P 1500): vi_us_ 테이블 → vi_us_recommend_score
 """
 import argparse
 import logging
@@ -20,6 +21,7 @@ from common.buffett import CRITERIA_LABELS, compute_metrics, evaluate
 from common.config import BASE_DIR, LOG_DIR
 from common.db import connect, ensure_schema, read_df, upsert
 from common.queries import fin_annual
+from common.region import KR, Region, ensure_us_schema, get as get_region
 
 BATCH_NAME = "value_recommend"
 log = logging.getLogger("value.recommend")
@@ -38,12 +40,12 @@ ROUND2 = ["per", "pbr", "per_pbr", "roe_avg", "roe_min", "debt_ratio", "op_margi
           "total_score"]
 
 
-def setup_logging() -> None:
+def setup_logging(suffix: str = "") -> None:
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
     log.setLevel(logging.INFO)
     log.handlers.clear()
-    for handler in (logging.FileHandler(LOG_DIR / f"recommend_{date.today():%Y%m%d}.log", encoding="utf-8"),
+    for handler in (logging.FileHandler(LOG_DIR / f"recommend{suffix}_{date.today():%Y%m%d}.log", encoding="utf-8"),
                     logging.StreamHandler(sys.stdout)):
         handler.setFormatter(fmt)
         log.addHandler(handler)
@@ -81,16 +83,17 @@ ADDED_COLUMNS = [
 ]
 
 
-def load_daily(days_back: int = 14) -> pd.DataFrame:
+def load_daily(days_back: int = 14, region: Region | str = KR) -> pd.DataFrame:
     """종목별 가장 최근 일별 지표 (상장주식수 포함)"""
+    r = get_region(region)
     since = date.today() - timedelta(days=days_back)
     return read_df(
-        """
+        f"""
         SELECT m.stock_code, m.stock_name, m.market, m.is_financial,
                d.base_date, d.close_price, d.market_cap, d.listed_shares, d.per, d.pbr
-        FROM vi_stock_master m
-        JOIN vi_stock_daily d ON d.stock_code = m.stock_code
-        JOIN (SELECT stock_code, MAX(base_date) AS bd FROM vi_stock_daily
+        FROM {r.master} m
+        JOIN {r.daily} d ON d.stock_code = m.stock_code
+        JOIN (SELECT stock_code, MAX(base_date) AS bd FROM {r.daily}
               WHERE base_date >= %s GROUP BY stock_code) x
           ON x.stock_code = d.stock_code AND x.bd = d.base_date
         WHERE m.is_active = 1
@@ -99,13 +102,15 @@ def load_daily(days_back: int = 14) -> pd.DataFrame:
     )
 
 
-def to_rows(df: pd.DataFrame) -> list[dict]:
+def to_rows(df: pd.DataFrame, price_digits: int = 0) -> list[dict]:
     out = df[SAVE_COLS].copy()
     for c in ROUND2:
         out[c] = pd.to_numeric(out[c], errors="coerce").round(2)
     out["eps_up_ratio"] = pd.to_numeric(out["eps_up_ratio"], errors="coerce").round(3)
-    for c in ("close_price", "oe_avg3", "oe_last", "owner_earnings", "net_cash", "intrinsic_value", "intrinsic_value_cons"):
+    for c in ("oe_avg3", "oe_last", "owner_earnings", "net_cash"):
         out[c] = pd.to_numeric(out[c], errors="coerce").round(0)
+    for c in ("close_price", "intrinsic_value", "intrinsic_value_cons"):  # 미국은 센트까지
+        out[c] = pd.to_numeric(out[c], errors="coerce").round(price_digits)
     for c in [*CRITERIA_LABELS, "is_recommended", "recent_decline", "value_trap_warn", "is_fx"]:
         out[c] = out[c].astype(int)
     out = out.replace([np.inf, -np.inf], np.nan).astype(object).where(out.notna(), None)
@@ -129,14 +134,21 @@ def _refresh_home() -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="버핏식 추천 배치")
     parser.add_argument("--dry-run", action="store_true", help="저장하지 않고 상위 결과만 출력")
+    parser.add_argument("--region", default="kr", choices=["kr", "us"], help="kr: 국내(기본), us: 미국 S&P 1500")
     args = parser.parse_args()
-    setup_logging()
+    region = get_region(args.region)
+    us = region.key == "us"
+    setup_logging(region.suffix)
+    batch_name = BATCH_NAME + region.suffix
 
-    daily = load_daily()
+    daily = load_daily(region=region)
     if daily.empty:
-        log.warning("최근 일별 지표가 없습니다. 수집 배치(batch.collect)를 먼저 실행해 주세요.")
+        log.warning(f"최근 일별 지표가 없습니다. 수집 배치({'batch.collect_us' if us else 'batch.collect'})를 먼저 실행해 주세요.")
         return 1
-    result = evaluate(compute_metrics(daily, fin_annual(5)))
+    fin = fin_annual(5, region=region)
+    if us and "currency" in fin:
+        fin["currency"] = None  # 미국 재무는 모두 달러: buffett.py 의 외화(KRW 아님) 제외 규칙에 걸리지 않게
+    result = evaluate(compute_metrics(daily, fin), region.criteria or None)
     rec = result[result["is_recommended"]]
     log.info(f"평가 {len(result)}개, 모든 기준 통과 {len(rec)}개")
 
@@ -146,20 +158,23 @@ def main() -> int:
         return 0
 
     conn = connect()
-    ensure_schema(conn)
-    ensure_recommend_schema(conn)
+    if us:
+        ensure_us_schema(conn)
+    else:
+        ensure_schema(conn)
+        ensure_recommend_schema(conn)
     with conn.cursor() as cur:
         cur.execute("INSERT INTO vi_batch_log (batch_name, started_at, status) VALUES (%s, %s, 'running')",
-                    (BATCH_NAME, datetime.now()))
+                    (batch_name, datetime.now()))
         batch_id = cur.lastrowid
     conn.commit()
     _refresh_home()
 
     status, message = "failed", ""
     try:
-        rows = to_rows(result)
+        rows = to_rows(result, region.price_digits)
         for i in range(0, len(rows), 500):
-            upsert(conn, "vi_recommend_score", rows[i:i + 500], ["stock_code", "base_date"])
+            upsert(conn, region.score, rows[i:i + 500], ["stock_code", "base_date"])
         conn.commit()
         status, message = "done", f"평가 {len(rows)}개, 추천 {len(rec)}개"
     except Exception as e:
@@ -175,7 +190,7 @@ def main() -> int:
         conn.commit()
         conn.close()
     _refresh_home()
-    log.info(f"추천 배치 종료: {status} {message}")
+    log.info(f"추천 배치({region.label}) 종료: {status} {message}")
     return 0 if status == "done" else 1
 
 

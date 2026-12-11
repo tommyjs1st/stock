@@ -49,3 +49,9 @@ table.mini th:first-child, table.mini td:first-child { text-align:left; color:va
 /* 첫 화면 배치 이력: 진행 중 */
 .running { color:var(--accent); font-weight:600; }
 tr.running-row td { background:#f0f6ff; }
+
+/* 국내 | 미국 전환 탭 (분석·추천 화면 위) */
+.region-tabs { display:flex; gap:0; margin:0 0 12px; border-bottom:2px solid var(--line); }
+.region-tabs a { padding:8px 18px; text-decoration:none; color:var(--muted); font-weight:700; border-bottom:3px solid transparent; margin-bottom:-2px; }
+.region-tabs a.on { color:var(--accent); border-bottom-color:var(--accent); }
+.region-tabs a:hover { color:var(--accent); }

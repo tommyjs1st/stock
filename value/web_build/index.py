@@ -9,7 +9,8 @@ from common.queries import batch_history
 from web_build.common import esc, page, write_page
 
 
-BATCH_NAMES = {"value_collect": "수집", "value_recommend": "추천"}
+BATCH_NAMES = {"value_collect": "수집", "value_recommend": "추천",
+               "value_collect_us": "미국 수집", "value_recommend_us": "미국 추천"}
 STATUS = {"done": ("완료", ""), "failed": ("실패", "neg"), "running": ("진행 중", "running")}
 STALE_HOURS = 6  # 이보다 오래 running 이면 중단된 것으로 봄
 
@@ -51,7 +52,7 @@ def build() -> Path:
                  f'<tbody>{"".join(rows)}</tbody></table></div>')
     body = f"""
 <h1>가치투자 종목 발굴</h1>
-<p>워런 버핏식 가치투자 관점으로 국내 주식(코스피·코스닥)을 살펴봅니다. 데이터는 매일 배치로 갱신됩니다.</p>
+<p>워런 버핏식 가치투자 관점으로 국내 주식(코스피·코스닥)과 미국 주식(S&amp;P 500·400·600)을 살펴봅니다. 데이터는 매일 배치로 갱신되며, 분석·추천 화면 위 "국내 | 미국 | 버핏 보유" 탭으로 전환합니다. <a href="buffett.php">버핏 보유 종목</a>은 버크셔 해서웨이의 분기 13F 보고서 기준입니다.</p>
 <ul>
   <li><a href="analysis.php"><b>분석</b></a>: 종목별 PER, PBR, ROE, 부채비율, 현금흐름, 수익률 표</li>
   <li><a href="recommend.php"><b>추천</b></a>: 버핏식 기준으로 걸러낸 종목</li>

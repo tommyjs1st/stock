@@ -22,6 +22,7 @@ from common.buffett import CRITERIA_LABELS, DCF, DEFAULT_CRITERIA
 from common.config import BASE_DIR
 from common.db import read_df
 from common.queries import fin_annual
+from common.region import KR, Region, get as get_region
 
 log = logging.getLogger("value.web")
 WEB_DIR = BASE_DIR / "web_private"  # 비공개 폴더 (공개 web/ 에 직접 쓰지 않음)
@@ -48,25 +49,26 @@ def _clean(v):
     return int(f) if f.is_integer() and abs(f) < 2**53 else round(f, 3)
 
 
-def load_data() -> dict:
+def load_data(region: Region | str = KR) -> dict:
+    region = get_region(region)
     empty = {"base_date": None, "stocks": [], "fin": {}, "fin_cols": FIN_COLS}
     try:
         score = read_df(
             """
-            SELECT m.stock_name, m.market, m.is_financial, r.*
-            FROM vi_recommend_score r
-            JOIN vi_stock_master m ON m.stock_code = r.stock_code
-            WHERE r.base_date = (SELECT MAX(base_date) FROM vi_recommend_score)
-            """
+            SELECT m.stock_name, m.market, m.is_financial{idx}, r.*
+            FROM {region.score} r
+            JOIN {region.master} m ON m.stock_code = r.stock_code
+            WHERE r.base_date = (SELECT MAX(base_date) FROM {region.score})
+            """.format(region=region, idx=", m.index_name" if region.key == "us" else "")
         )
     except Exception as e:  # 추천 테이블이 아직 없으면(1146) 빈 화면으로 생성
         if getattr(e, "args", None) and e.args[0] == 1146:
-            log.warning("vi_recommend_score 테이블이 없어 빈 추천 화면을 생성합니다. 추천 배치(run_recommend.sh)를 먼저 실행해 주세요.")
+            log.warning(f"{region.score} 테이블이 없어 빈 추천 화면을 생성합니다. 추천 배치(run_recommend.sh)를 먼저 실행해 주세요.")
             return empty
         raise
     if score.empty:
         return empty
-    fin = fin_annual(5)
+    fin = fin_annual(5, region=region)
     fin_map: dict[str, list] = {}
     if not fin.empty:
         fin = fin[fin["stock_code"].isin(score["stock_code"])].sort_values(["stock_code", "fiscal_year"])
@@ -79,7 +81,8 @@ def load_data() -> dict:
     stocks = []
     for r in score.to_dict("records"):
         stocks.append({
-            "code": r["stock_code"], "name": r["stock_name"], "market": r["market"],
+            "code": r["stock_code"], "name": r["stock_name"],
+            "market": (r.get("index_name") or "기타") if region.key == "us" else r["market"],
             "fin_ind": bool(int(r["is_financial"] or 0)),
             **{k: _clean(r.get(k)) for k in METRICS},
         })
@@ -89,6 +92,7 @@ def load_data() -> dict:
 
 # ---------------------------------------------------------------------- HTML
 BODY = """
+__TABS__
 <h1>추천</h1>
 <div class="caption" id="caption"></div>
 <div class="reco">
@@ -100,8 +104,7 @@ BODY = """
     <h4>싼 가격인가</h4>
     <div id="sliders-value"></div>
     <h4>대상</h4>
-    <label><input type="checkbox" id="m-KOSPI" checked> KOSPI</label>
-    <label><input type="checkbox" id="m-KOSDAQ" checked> KOSDAQ</label><br>
+    __MARKETS__<br>
     <label><input type="checkbox" id="c-exclude_financial"> 금융업 제외</label><br>
     <label><input type="checkbox" id="c-fcf_plus_all"> FCF 모든 해 플러스</label>
     <div id="sliders-target"></div>
@@ -138,7 +141,7 @@ BODY = """
       <button type="button" data-mode="top">점수 상위 50</button>
       <button type="button" data-mode="quality">좋은 회사(가격 무관)</button>
       <button type="button" data-mode="every">전체 종목</button>
-      <input type="search" id="q" placeholder="종목명/코드 검색">
+      <input type="search" id="q" placeholder="__QHINT__">
     </div>
     <div class="table-wrap"><table class="grid" id="grid"><thead></thead><tbody></tbody></table></div>
     <p class="muted" id="empty" hidden>조건에 맞는 종목이 없습니다. 왼쪽 기준을 조금 완화해 보세요.</p>
@@ -191,6 +194,8 @@ table.grid tbody tr.sel{background:#e6f0ff}
 SCRIPT = r"""
 (function(){
 const D = window.RECO_DATA, DEF = window.RECO_DEFAULT, DCF = window.RECO_DCF, LABELS = window.RECO_LABELS;
+// 국내/미국 표기 (금액 단위, 주가 소수 자리, 시장 목록)
+const U = Object.assign({money_div: 1e8, money_word: '억원', money_unit: '억', price_unit: '원', pd: 0, markets: ['KOSPI','KOSDAQ'], key: 'kr'}, window.RECO_UNIT || {});
 const Q_KEYS = ['pass_roe','pass_debt','pass_fcf','pass_margin','pass_eps'], V_KEYS = ['pass_price','pass_mos'];
 const ALL_KEYS = Object.keys(LABELS);
 const SLIDERS = {
@@ -237,13 +242,13 @@ const f = (v, d = 1) => nz(v) ? '-' : Number(v).toLocaleString('ko-KR', {minimum
 const mark = b => b ? '✅' : '❌';
 const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const COLS = [
-  ['name','종목명','t',s => esc(s.name) + (s.excluded ? ` <span class="excl">평가 제외: ${s.excluded}</span>` : '') + (s.value_trap_warn ? ' <span class="warn" title="기본 내재가치가 주가의 3배를 넘어요. 실적이 꺾일 위험이 반영된 가격인지 확인하세요.">⚠</span>' : '')], ['code','코드','t',s => s.code], ['market','시장','t',s => s.market],
+  ['name','종목명','t',s => esc(s.name) + (s.excluded ? ` <span class="excl">평가 제외: ${s.excluded}</span>` : '') + (s.value_trap_warn ? ' <span class="warn" title="기본 내재가치가 주가의 3배를 넘어요. 실적이 꺾일 위험이 반영된 가격인지 확인하세요.">⚠</span>' : '')], ['code',U.key === 'us' ? '티커' : '코드','t',s => s.code], ['market',U.key === 'us' ? '지수' : '시장','t',s => s.market],
   ['total_score','총점','',s => `<span class="bar" style="width:${Math.round(s.total_score*0.6)}px"></span>${f(s.total_score,0)}`],
   ['quality_score','회사(60)','',s => f(s.quality_score,0)], ['value_score','가격(40)','',s => f(s.value_score,0)],
   ['pass_count','통과(7)','',s => s.pass_count],
   ...ALL_KEYS.map(k => [k, LABELS[k], '', s => mark(s[k])]),
-  ['close_price','종가','',s => f(s.close_price,0)], ['intrinsic_value_cons','내재가치 보수','',s => f(s.intrinsic_value_cons,0)],
-  ['intrinsic_value','내재가치 기본','',s => f(s.intrinsic_value,0)],
+  ['close_price','종가','',s => f(s.close_price,U.pd)], ['intrinsic_value_cons','내재가치 보수','',s => f(s.intrinsic_value_cons,U.pd)],
+  ['intrinsic_value','내재가치 기본','',s => f(s.intrinsic_value,U.pd)],
   ['margin_of_safety','안전마진 보수(%)','',s => f(s.margin_of_safety,0)], ['per','PER','',s => f(s.per)],
   ['pbr','PBR','',s => f(s.pbr,2)], ['roe_avg','ROE 평균','',s => f(s.roe_avg)],
   ['debt_ratio','부채비율','',s => f(s.debt_ratio,0)], ['op_margin_avg','영업이익률 평균','',s => f(s.op_margin_avg)],
@@ -251,8 +256,9 @@ const COLS = [
 
 function buildSliders(){
   for (const [grp, list] of Object.entries(SLIDERS)) {
+    // 기본값이 막대 끝보다 크면(미국 기준 등) 막대 끝을 늘림
     $('#sliders-' + grp).innerHTML = list.map(([k, label, lo, hi, st]) =>
-      `<div class="sl"><label>${label}<b id="v-${k}"></b></label><input type="range" id="c-${k}" min="${lo}" max="${hi}" step="${st}"></div>`).join('');
+      `<div class="sl"><label>${label}<b id="v-${k}"></b></label><input type="range" id="c-${k}" min="${lo}" max="${Math.max(hi, (DEF[k] || 0) * 2)}" step="${st}"></div>`).join('');
   }
   document.querySelectorAll('.reco-side input').forEach(el => el.addEventListener('input', () => { readControls(); render(); }));
   $('#reset').onclick = () => { C = Object.assign({}, DEF); writeControls(); render(); };
@@ -272,7 +278,7 @@ function readControls(){
 }
 
 function render(){
-  const markets = ['KOSPI','KOSDAQ'].filter(m => $('#m-' + m).checked);
+  const markets = U.markets.filter((m, i) => $('#m-' + i).checked);
   const q = $('#q').value.trim().toLowerCase();
   const evald = D.stocks.map(evaluate);
   const all = evald.filter(s => !s.excluded && markets.includes(s.market));
@@ -282,7 +288,7 @@ function render(){
   let v = mode === 'all' ? all.filter(s => s.recommended) : mode === 'quality' ? all.filter(s => s.quality_ok)
         : mode === 'every' ? evald.filter(s => markets.includes(s.market))  // 평가 제외 종목까지 모두
         : [...all].sort((a, b) => b.total_score - a.total_score).slice(0, 50);
-  if (q) v = v.filter(s => s.name.toLowerCase().includes(q) || s.code.includes(q));
+  if (q) v = v.filter(s => s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q));
   const dir = sortAsc ? 1 : -1;
   v.sort((a, b) => { const x = a[sortKey], y = b[sortKey];
     if (typeof x === 'string') return dir * x.localeCompare(y, 'ko');
@@ -309,24 +315,27 @@ function renderDetail(){
     ['영업이익률', `평균 ${f(s.op_margin_avg)}%, 최저 ${f(s.op_margin_min)}%`, `평균 ≥ ${C.op_margin_min}%, 매년 ≥ ${C.op_margin_min/2}%`, s.pass_margin],
     ['EPS 성장', `연평균 ${f(s.eps_cagr)}%, 증가한 해 ${pct}%`, `증가한 해 ≥ ${Math.round(C.eps_up_ratio_min*100)}%, 연평균 > 0`, s.pass_eps],
     ['PER·PBR', `PER ${f(s.per)}, PBR ${f(s.pbr,2)}, 곱 ${f(s.per_pbr)}`, `PER ≤ ${C.per_max} 그리고 PBR ≤ ${C.pbr_max}, 또는 곱 ≤ ${C.per_pbr_max}`, s.pass_price],
-    ['안전마진', `종가 ${f(s.close_price,0)}원 / 내재가치 보수 ${f(s.intrinsic_value_cons,0)}원 → ${f(s.margin_of_safety,0)}% (기본 ${f(s.intrinsic_value,0)}원 → ${f(s.margin_of_safety_base,0)}%)`, `보수 기준 ≥ ${C.mos_min}%`, s.pass_mos],
+    ['안전마진', `종가 ${f(s.close_price,U.pd)}${U.price_unit} / 내재가치 보수 ${f(s.intrinsic_value_cons,U.pd)}${U.price_unit} → ${f(s.margin_of_safety,0)}% (기본 ${f(s.intrinsic_value,U.pd)}${U.price_unit} → ${f(s.margin_of_safety_base,0)}%)`, `보수 기준 ≥ ${C.mos_min}%`, s.pass_mos],
   ];
-  let h = `<h3>선정 근거 · ${esc(s.name)} (${s.code}) · 총점 ${f(s.total_score,0)}점 <a class="ext" href="https://stock.naver.com/domestic/stock/${encodeURIComponent(s.code)}/price" target="_blank" rel="noopener noreferrer">Npay증권 ↗</a></h3>
+  let h = `<h3>선정 근거 · ${esc(s.name)} (${s.code}) · 총점 ${f(s.total_score,0)}점 ${U.key === 'us'
+      ? `<a class="ext" href="https://finance.yahoo.com/quote/${encodeURIComponent(s.code.replace('.', '-'))}" target="_blank" rel="noopener noreferrer">Yahoo Finance ↗</a> <a class="ext" href="https://kr.investing.com/search/?q=${encodeURIComponent(s.code)}" target="_blank" rel="noopener noreferrer">Investing.com ↗</a>`
+      : `<a class="ext" href="https://stock.naver.com/domestic/stock/${encodeURIComponent(s.code)}/price" target="_blank" rel="noopener noreferrer">Npay증권 ↗</a>`}</h3>
     <table><tr><th class="t">기준</th><th class="t">이 종목</th><th class="t">기준값</th><th>통과</th></tr>` +
     R.map(r => `<tr><td class="t">${r[0]}</td><td class="t">${r[1]}</td><td class="t">${r[2]}</td><td>${mark(r[3])}</td></tr>`).join('') + '</table>';
-  const eok = v => f(nz(v) ? null : v / 1e8, 0);
+  const eok = v => f(nz(v) ? null : v / U.money_div, 0);
   if (s.excluded) h += `<p class="warn-box">이 종목은 '${s.excluded}'(으)로 추천 평가에서 제외돼요. 아래 값은 참고용이에요.</p>`;
   if (s.value_trap_warn) h += `<p class="warn-box">⚠ 기본 내재가치가 주가의 ${DCF.trap_ratio}배를 넘어요. 숫자로는 싸 보이지만, 시장이 실적 꺾임 위험을 반영한 가격일 수 있으니 최근 실적과 사업 상황을 꼭 확인하세요.</p>`;
-  h += `<p class="muted">내재가치(추정): 기준 FCF는 최근 ${DCF.oe_years}년 평균 ${eok(s.oe_avg3)}억원과 최근 1년 ${eok(s.oe_last)}억원 중 낮은 ${eok(s.owner_earnings)}억원입니다.
+  h += `<p class="muted">내재가치(추정): 기준 FCF는 최근 ${DCF.oe_years}년 평균 ${eok(s.oe_avg3)}${U.money_word}과 최근 1년 ${eok(s.oe_last)}${U.money_word} 중 낮은 ${eok(s.owner_earnings)}${U.money_word}입니다.
     <b>기본</b>은 이 값을 성장률 ${f(s.growth_rate)}%(EPS ${f(s.eps_cagr)}%·매출 ${f(s.revenue_cagr)}%·FCF ${f(s.fcf_cagr)}% 성장률 중 최저, 0~${DCF.max_growth*100}%${s.recent_decline ? ', 최근 1년 EPS가 줄어 0% 적용' : ''})로
     ${DCF.years}년간 늘리고, <b>보수</b>는 성장 0%로 계산합니다.
-    여기에 최근 사업연도 순현금 ${nz(s.net_cash) ? '(미수집, 0으로 계산)' : eok(s.net_cash) + '억원'}(현금성자산+단기금융자산 − 차입금·사채·리스부채)을 더해 주식수로 나눕니다. 둘 다 할인율 ${DCF.discount_rate*100}%, 이후 영구성장률 ${DCF.terminal_growth*100}%이며 안전마진 통과 여부는 보수 값으로 판정합니다.
+    여기에 최근 사업연도 순현금 ${nz(s.net_cash) ? '(미수집, 0으로 계산)' : eok(s.net_cash) + U.money_word}(현금성자산+단기금융자산 − 차입금·사채·리스부채)을 더해 주식수로 나눕니다. 둘 다 할인율 ${DCF.discount_rate*100}%, 이후 영구성장률 ${DCF.terminal_growth*100}%이며 안전마진 통과 여부는 보수 값으로 판정합니다.
     가정에 따라 크게 달라지므로 참고용으로만 보세요.</p>`;
   const fin = D.fin[s.code];
   if (fin && fin.length) {
     const idx = Object.fromEntries(D.fin_cols.map((c, i) => [c, i]));
-    const L = [['revenue','매출액(억)',1e8,0],['operating_income','영업이익(억)',1e8,0],['net_income','순이익(억)',1e8,0],
-      ['operating_cf','영업CF(억)',1e8,0],['capex','CAPEX(억)',1e8,0],['fcf','FCF(억)',1e8,0],['eps','EPS(원)',1,0],
+    const M = U.money_div, mu = U.money_unit;
+    const L = [['revenue',`매출액(${mu})`,M,0],['operating_income',`영업이익(${mu})`,M,0],['net_income',`순이익(${mu})`,M,0],
+      ['operating_cf',`영업CF(${mu})`,M,0],['capex',`CAPEX(${mu})`,M,0],['fcf',`FCF(${mu})`,M,0],['eps',`EPS(${U.price_unit})`,1,U.pd],
       ['roe','ROE(%)',1,1],['debt_ratio','부채비율(%)',1,0],['op_margin','영업이익률(%)',1,1]];
     h += '<h4>최근 5년 재무</h4><table><tr><th class="t">항목</th>' + fin.map(r => `<th>${r[idx.fiscal_year]}</th>`).join('') + '</tr>' +
       L.map(([k, l, div, d]) => `<tr><td class="t">${l}</td>` + fin.map(r => `<td>${nz(r[idx[k]]) ? '-' : f(r[idx[k]]/div, d)}</td>`).join('') + '</tr>').join('') + '</table>';
@@ -338,12 +347,12 @@ function csv(){
   const head = COLS.map(c => c[1]);
   const body = rows.map(s => COLS.map(([k]) => { const v = s[k]; return typeof v === 'boolean' ? (v ? 'O' : 'X') : (nz(v) ? '' : `"${String(v).replace(/"/g,'""')}"`); }).join(','));
   const blob = new Blob(['﻿' + [head.join(','), ...body].join('\n')], {type: 'text/csv'});
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `value_recommend_${D.base_date}.csv`; a.click();
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `value_recommend${U.key === 'us' ? '_us' : ''}_${D.base_date}.csv`; a.click();
 }
 
 document.addEventListener('DOMContentLoaded', () => {
   $('#caption').textContent = D.base_date
-    ? `버핏식 기준(꾸준한 ROE, 낮은 부채, 안정적 현금흐름, 적정 가격, 안전마진)으로 걸러 점수를 매긴 종목 · 시세 기준일 ${D.base_date} · 재무 최근 5년 · 내재가치와 안전마진은 추정치 · 생성 ${window.RECO_GENERATED}`
+    ? `${U.key === 'us' ? 'S&P 1500 종목과 버핏 보유 종목을 ' : ''}버핏식 기준(꾸준한 ROE, 낮은 부채, 안정적 현금흐름, 적정 가격, 안전마진)으로 걸러 점수를 매긴 종목 · 시세 기준일 ${D.base_date} · 재무 최근 5년 · 내재가치와 안전마진은 추정치 · 생성 ${window.RECO_GENERATED}`
     : '추천 결과가 없습니다. 수집 배치와 추천 배치를 먼저 실행해 주세요.';
   buildSliders(); writeControls();
   document.querySelectorAll('#modes button').forEach(b => b.onclick = () => {
@@ -364,17 +373,33 @@ def _json(obj) -> str:
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
 
-def render_content(data: dict) -> tuple[str, str, str]:
+def render_content(data: dict, region: Region | str = KR) -> tuple[str, str, str]:
     """(본문 HTML, 페이지 전용 CSS, 페이지 전용 JS) — 공통 템플릿에 끼워 넣을 조각"""
+    region = get_region(region)
+    unit = {"money_div": region.money_div, "money_word": region.money_word, "money_unit": region.money_unit,
+            "price_unit": region.price_unit, "pd": region.price_digits, "markets": list(region.markets),
+            "key": region.key}
+    try:
+        from web_build.common import region_tabs
+        tabs = region_tabs("recommend", region)
+    except ImportError:
+        tabs = ""
+    groups = list(region.extra.get("groups") or region.markets)  # 미국은 시장 대신 소속 지수로 고름
+    unit["markets"] = groups
+    markets = "\n    ".join(f'<label><input type="checkbox" id="m-{i}" checked> {html.escape(m)}</label>'
+                           for i, m in enumerate(groups))
+    body = (BODY.replace("__TABS__", tabs).replace("__MARKETS__", markets)
+            .replace("__QHINT__", "종목명/티커 검색" if region.key == "us" else "종목명/코드 검색"))
     js = (
         f"window.RECO_DATA={_json(data)};\n"
-        f"window.RECO_DEFAULT={_json(DEFAULT_CRITERIA)};\n"
+        f"window.RECO_DEFAULT={_json({**DEFAULT_CRITERIA, **region.criteria})};\n"
         f"window.RECO_DCF={_json(DCF)};\n"
         f"window.RECO_LABELS={_json(CRITERIA_LABELS)};\n"
         f"window.RECO_GENERATED={_json(datetime.now().strftime('%Y-%m-%d %H:%M'))};\n"
+        f"window.RECO_UNIT={_json(unit)};\n"
         + SCRIPT
     )
-    return BODY, STYLE, js
+    return body, STYLE, js
 
 
 def _standalone(title: str, body: str, css: str, js: str) -> str:
@@ -385,18 +410,20 @@ def _standalone(title: str, body: str, css: str, js: str) -> str:
             f'<body>{body}<script>{js}</script></body></html>')
 
 
-def build(out_dir: Path = WEB_DIR) -> Path:
-    data = load_data()
-    body, css, js = render_content(data)
-    title = "추천 | 가치투자 종목 발굴"
+def build(out_dir: Path = WEB_DIR, region: Region | str = KR) -> Path:
+    region = get_region(region)
+    data = load_data(region)
+    body, css, js = render_content(data, region)
+    name = "추천" + (" (미국)" if region.key == "us" else "")
+    title = f"{name} | 가치투자 종목 발굴"
     try:
         from web_build.base import render_page  # 분석 스레드의 공통 템플릿
         # 공통 틀이 " | 가치투자 종목 발굴" 을 붙이므로 화면 이름만 넘김
-        page = render_page(title="추천", active="recommend", body=body, extra_css=css, extra_js=js)
+        page = render_page(title=name, active="recommend", body=body, extra_css=css, extra_js=js)
     except ImportError:
         page = _standalone(title, body, css, js)
     out_dir.mkdir(parents=True, exist_ok=True)
-    out = out_dir / OUT_FILE
+    out = out_dir / OUT_FILE.replace(".html", f"{region.suffix}.html")
     tmp = out.with_suffix(".tmp")
     tmp.write_text(page, encoding="utf-8")
     tmp.replace(out)

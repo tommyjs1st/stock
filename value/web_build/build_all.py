@@ -17,7 +17,9 @@ from pathlib import Path
 
 from web_build.common import PRIVATE_DIR, WEB_DIR
 
-PAGES = ["web_build.index", "web_build.analysis", "web_build.recommend"]
+PAGES = ["web_build.index", "web_build.analysis", "web_build.recommend",
+         "web_build.analysis_us", "web_build.recommend_us",  # 미국(S&P 1500) 화면
+         "web_build.buffett"]  # 버핏 보유 종목(버크셔 13F)
 
 log = logging.getLogger("value.web")
 

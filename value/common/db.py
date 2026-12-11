@@ -43,6 +43,17 @@ def ensure_schema(conn) -> None:
         add_missing_columns(conn, table, columns)
 
 
+def run_schema_file(conn, filename: str) -> None:
+    """sql/ 아래 SQL 파일의 CREATE TABLE IF NOT EXISTS 문 실행 (예: us_schema.sql)"""
+    sql = (BASE_DIR / "sql" / filename).read_text(encoding="utf-8")
+    lines = [ln for ln in sql.splitlines() if not ln.strip().startswith("--")]
+    with conn.cursor() as cur:
+        for stmt in "\n".join(lines).split(";"):
+            if stmt.strip():
+                cur.execute(stmt)
+    conn.commit()
+
+
 # 나중에 추가한 컬럼 (이미 있는 테이블에 ALTER 로 붙임. schema.sql 의 CREATE 문에도 같이 적어 둠)
 ADDED_COLUMNS = {
     "vi_stock_master": [

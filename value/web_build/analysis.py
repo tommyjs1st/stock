@@ -5,7 +5,8 @@ import numpy as np
 import pandas as pd
 
 from common.queries import analysis_table, fin_annual
-from web_build.common import esc, json_for_html, page, records, write_page
+from common.region import KR, Region, get as get_region
+from web_build.common import esc, json_for_html, page, records, region_tabs, write_page
 
 # (키, 제목, 종류, 설명, 열 묶음)  종류: txt / int / f1 / f2 / pct / spct(부호·% 표시) / eok
 # 열 묶음: B 기본, V 밸류에이션, R 수익률, F 재무 (화면 위 버튼으로 전환, '전체'는 모두)
@@ -56,18 +57,61 @@ DETAIL_ROWS = [  # (키, 제목, 종류)
 ]
 
 
-def _data() -> tuple[list[dict], dict, str]:
-    df = analysis_table()
+def columns_for(region: Region) -> list[tuple]:
+    """화면 열 정의. 국내는 COLUMNS 그대로, 미국은 단위·출처 설명만 바꿈"""
+    if region.key == "kr":
+        return COLUMNS
+    u = region.money_unit
+    swap = {
+        "sector_name": ("sector_name", "업종", "txt", region.sector_note, "BVRF"),
+        "close_price": ("close_price", "종가($)", "f2", "", "BV"),
+        "market_cap_eok": ("market_cap_eok", f"시가총액({u})", "int", "", "BV"),
+        "per_annual": ("per_annual", "PER", "f1", "종가 / 최근 사업연도 희석 EPS (SEC 10-K)", "BV"),
+        "per": ("per_kis", "PER(한투)", "f1", "한투 해외 현재가상세 PER (참고)", "V"),
+        "pbr": ("pbr", "PBR", "f2", "종가 / 최근 사업연도 BPS (SEC)", "BV"),
+        "operating_cf_eok": ("operating_cf_eok", f"영업CF({u})", "int", "최근 사업연도 영업활동현금흐름", "F"),
+        "fcf_eok": ("fcf_eok", f"FCF({u})", "int", "영업CF - 유형자산 취득", "BF"),
+        "rel_mkt_1m": ("rel_mkt_1m", "시장대비 1개월", "pct", "종목 수익률 - S&P 500 지수 수익률, %p", "R"),
+        "rel_mkt_1y": ("rel_mkt_1y", "시장대비 1년", "pct", "종목 수익률 - S&P 500 지수 수익률, %p", "BR"),
+        "rel_mkt_3y": ("rel_mkt_3y", "시장대비 3년", "pct", "종목 수익률 - S&P 500 지수 수익률, %p", "R"),
+        "stock_code": ("stock_code", "티커", "txt", "", "BVRF"),
+    }
+    out = []
+    for c in COLUMNS:
+        out.append(swap.get(c[0], c))
+        if c[0] == "market":  # 미국: 소속 지수 열
+            out.append(("index_name", "지수", "txt", "S&P 500 / 400(중형) / 600(소형), 기타 = 지수 밖 버핏 보유 종목", "BVRF"))
+    return out
+
+
+def detail_rows_for(region: Region) -> list[tuple]:
+    if region.key == "kr":
+        return DETAIL_ROWS
+    u = region.money_unit
+    out = []
+    for k, t, ty in DETAIL_ROWS:
+        if ty == "eok":
+            t = t.replace("(억)", f"({u})")
+        elif k in ("eps", "bps", "dps"):
+            t, ty = t.replace("(원)", "($)"), "f2"
+        out.append((k, t, ty))
+    return out
+
+
+def _data(region: Region = KR) -> tuple[list[dict], dict, str]:
+    cols_def = columns_for(region)
+    detail_def = detail_rows_for(region)
+    df = analysis_table(region)
     if df.empty:
         return [], {}, "-"
     base_date = str(pd.to_datetime(df["base_date"]).max().date())
-    keep = [c[0] for c in COLUMNS] + ["is_financial", "is_fx"]
+    keep = [c[0] for c in cols_def] + ["is_financial", "is_fx"]
     df = df[[c for c in keep if c in df.columns]].copy()
     df["is_financial"] = df["is_financial"].astype(int)
     df["is_fx"] = df["is_fx"].astype(int) if "is_fx" in df else 0
     fx_codes = set(df.loc[df["is_fx"] == 1, "stock_code"])
 
-    fin = fin_annual()
+    fin = fin_annual(region=region)
     detail = {}
     if not fin.empty:
         # 주당 값은 액면분할·병합을 반영한 현재 주식수 기준 값으로 표시
@@ -75,29 +119,44 @@ def _data() -> tuple[list[dict], dict, str]:
             if f"{k}_adj" in fin:
                 fin[k] = pd.to_numeric(fin[f"{k}_adj"], errors="coerce").fillna(pd.to_numeric(fin[k], errors="coerce"))
         # 외화 재무제표 회사는 금액·주당 값이 원화가 아니므로 비움 (비율만 표시)
-        money = [k for k, _, t in DETAIL_ROWS if t in ("eok", "int") and k in fin and k != "debt_ratio"]
+        money = [k for k, _, t in detail_def if t in ("eok", "int", "f2") and k in fin and k not in ("debt_ratio", "roe")]
         fin.loc[fin["stock_code"].isin(fx_codes), money] = np.nan
-        cols = ["stock_code", "fiscal_year"] + [k for k, *_ in DETAIL_ROWS if k in fin.columns]
+        cols = ["stock_code", "fiscal_year"] + [k for k, *_ in detail_def if k in fin.columns]
         for row in records(fin[cols]):
             detail.setdefault(row.pop("stock_code"), []).append(row)
     return records(df), detail, base_date
 
 
-def build() -> Path:
-    rows, detail, base_date = _data()
+def build(region: Region | str = KR) -> Path:
+    region = get_region(region)
+    us = region.key == "us"
+    cols_def, detail_def = columns_for(region), detail_rows_for(region)
+    rows, detail, base_date = _data(region)
+    market_opts = "".join(f"<option>{esc(m)}</option>" for m in region.markets)
+    groups = region.extra.get("groups") or ()
+    index_filter = ("<label>지수</label><select id=\"f-index\"><option value=\"\">전체</option>"
+                    + "".join(f"<option>{esc(g)}</option>" for g in groups) + "</select>") if groups else ""
+    if us:
+        caption = (f"시세 기준일 {base_date}(미국) · S&P 500·400·600 구성 종목과 버핏 보유 종목 · 시세·수익률·지수 한투 해외, PER·PBR·재무·현금흐름·배당 SEC 10-K, "
+                   f"금액 단위 백만 달러 · 위 버튼으로 열 묶음을 바꿀 수 있습니다 · 열 제목을 누르면 정렬, 행을 누르면 5년 재무가 펼쳐집니다.")
+    else:
+        caption = (f"시세 기준일 {base_date} · 시세·PBR 키움, PER·재무·현금흐름·배당 DART(연결), 수익률·지수 한투 · 위 버튼으로 열 묶음을 바꿀 수 있습니다 · "
+                   f"열 제목을 누르면 정렬, 행을 누르면 5년 재무가 펼쳐집니다.")
     sectors = sorted({r["sector_name"] for r in rows if r.get("sector_name")})
     sector_opts = "".join(f"<option>{esc(s)}</option>" for s in sectors)
 
     body = f"""
+{region_tabs("analysis", region)}
 <h1>분석</h1>
-<div class="caption">시세 기준일 {base_date} · 시세·PBR 키움, PER·재무·현금흐름·배당 DART(연결), 수익률·지수 한투 · 위 버튼으로 열 묶음을 바꿀 수 있습니다 · 열 제목을 누르면 정렬, 행을 누르면 5년 재무가 펼쳐집니다.</div>
+<div class="caption">{caption}</div>
 <div class="layout">
   <aside class="filters">
-    <label>종목명/코드</label><input type="search" id="f-q" placeholder="예: 삼성, 005930">
+    <label>종목명/{"티커" if us else "코드"}</label><input type="search" id="f-q" placeholder="{"예: Apple, AAPL" if us else "예: 삼성, 005930"}">
     <label>시장</label>
-    <select id="f-market"><option value="">전체</option><option>KOSPI</option><option>KOSDAQ</option></select>
+    <select id="f-market"><option value="">전체</option>{market_opts}</select>
+    {index_filter}
     <label>업종 (여러 개 선택: ⌘ 클릭)</label><select id="f-sector" multiple>{sector_opts}</select>
-    <label>시가총액 최소(억원)</label><input type="number" id="f-cap" min="0" step="500">
+    <label>시가총액 최소({"백만 달러" if us else "억원"})</label><input type="number" id="f-cap" min="0" step="{1000 if us else 500}">
     <label>PER 최대 (연결)</label><input type="number" id="f-per" min="0" step="1">
     <label>PBR 최대</label><input type="number" id="f-pbr" min="0" step="0.1">
     <label>최근 ROE 최소(%)</label><input type="number" id="f-roe" step="1">
@@ -120,9 +179,11 @@ def build() -> Path:
 <script>
 const ROWS = {json_for_html(rows)};
 const DETAIL = {json_for_html(detail)};
-const ALLCOLS = {json_for_html([{"k": k, "t": t, "type": ty, "h": h, "g": g} for k, t, ty, h, g in COLUMNS])};
-const DROWS = {json_for_html([{"k": k, "t": t, "type": ty} for k, t, ty in DETAIL_ROWS])};
+const ALLCOLS = {json_for_html([{"k": k, "t": t, "type": ty, "h": h, "g": g} for k, t, ty, h, g in cols_def])};
+const DROWS = {json_for_html([{"k": k, "t": t, "type": ty} for k, t, ty in detail_def])};
 const BASE_DATE = {json_for_html(base_date)};
+const MONEY_DIV = {json_for_html(region.money_div)};
+const CSV_NAME = {json_for_html("value_analysis" + region.suffix)};
 </script>
 <script>
 (function() {{
@@ -136,10 +197,10 @@ const BASE_DATE = {json_for_html(base_date)};
       case 'int': return num(v, 0);
       case 'f1': return num(v, 1);
       case 'f2': return num(v, 2);
-      case 'eok': return num(v / 1e8, 0);
+      case 'eok': return num(v / MONEY_DIV, 0);
       case 'spct': return '<span class="' + (v < 0 ? 'neg' : v > 0 ? 'pos' : '') + '">' + (v > 0 ? '+' : '') + num(v, 1) + '%</span>';
       case 'pct': return '<span class="' + (v < 0 ? 'neg' : v > 0 ? 'pos' : '') + '">' + num(v, 1) + '</span>';
-      case 'src': return ({{KIS:'한투', CFS:'DART연결', OFS:'DART별도'}})[v] || v;
+      case 'src': return ({{KIS:'한투', CFS:'DART연결', OFS:'DART별도', SEC:'SEC 10-K'}})[v] || v;
     }}
     return v;
   }}
@@ -172,11 +233,13 @@ const BASE_DATE = {json_for_html(base_date)};
   function filtered() {{
     const q = $('f-q').value.trim().toLowerCase();
     const market = $('f-market').value;
+    const idx = $('f-index') ? $('f-index').value : '';
     const sectors = [...$('f-sector').selectedOptions].map(o => o.value);
     const cap = val('f-cap'), per = val('f-per'), pbr = val('f-pbr'), roe = val('f-roe'), roemin = val('f-roemin'), debt = val('f-debt');
     return ROWS.filter(r =>
-      (!q || (r.stock_name || '').toLowerCase().includes(q) || (r.stock_code || '').includes(q)) &&
+      (!q || (r.stock_name || '').toLowerCase().includes(q) || (r.stock_code || '').toLowerCase().includes(q)) &&
       (!market || r.market === market) &&
+      (!idx || r.index_name === idx) &&
       (!sectors.length || sectors.includes(r.sector_name)) &&
       (cap === null || (r.market_cap_eok ?? -1) >= cap) &&
       (per === null || (r.per_annual !== null && r.per_annual > 0 && r.per_annual <= per)) &&
@@ -238,16 +301,17 @@ const BASE_DATE = {json_for_html(base_date)};
   document.querySelectorAll('.filters input, .filters select').forEach(el => el.addEventListener('input', renderSoon));
   $('f-reset').addEventListener('click', () => {{
     document.querySelectorAll('.filters input').forEach(el => {{ if (el.type === 'checkbox') el.checked = false; else el.value = ''; }});
-    $('f-market').value = ''; [...$('f-sector').options].forEach(o => o.selected = false); render();
+    $('f-market').value = ''; if ($('f-index')) $('f-index').value = ''; [...$('f-sector').options].forEach(o => o.selected = false); render();
   }});
   $('f-csv').addEventListener('click', () => {{
     const esc = v => (v === null || v === undefined) ? '' : /[",\\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
     const lines = [COLS.map(c => c.t).join(',')].concat(view.map(r => COLS.map(c => esc(r[c.k])).join(',')));
     const blob = new Blob(['\\ufeff' + lines.join('\\n')], {{type: 'text/csv'}});
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `value_analysis_${{BASE_DATE}}.csv`; a.click();
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${{CSV_NAME}}_${{BASE_DATE}}.csv`; a.click();
   }});
   render();
 }})();
 </script>
 """
-    return write_page("analysis.html", page("분석", "analysis.html", body, scripts=script))
+    return write_page(f"analysis{region.suffix}.html",
+                      page("분석" + (" (미국)" if us else ""), "analysis.html", body, scripts=script))

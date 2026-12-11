@@ -20,7 +20,7 @@ if (VALUE_REQUIRE_LOGIN) {
     }
 }
 
-$allowed = array('index', 'analysis', 'recommend');
+$allowed = array('index', 'analysis', 'recommend', 'analysis_us', 'recommend_us', 'buffett');
 if (!in_array(VALUE_PAGE, $allowed, true)) { http_response_code(404); exit; }
 
 $file = dirname(__DIR__) . '/web_private/' . VALUE_PAGE . '.html';

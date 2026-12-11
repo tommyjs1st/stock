@@ -1,0 +1,7 @@
+streamlit>=1.42
+pandas>=2.2
+numpy
+PyMySQL>=1.1
+PyYAML>=6.0
+requests>=2.31
+python-dotenv>=1.0
