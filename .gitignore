@@ -4,6 +4,7 @@ config.yaml
 token.json
 *.log
 *.out
+*.json
 
 # 특정 디렉토리 전체 제외
 logs/

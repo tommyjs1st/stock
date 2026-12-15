@@ -1,8 +1,8 @@
 {
-  "expires_dt": "20261215210003",
+  "expires_dt": "20261216210003",
   "return_msg": "정상적으로 처리되었습니다",
   "token_type": "Bearer",
   "return_code": 0,
-  "token": "lmPcs0ghtlDfxlIfEcFKGp39ps_c0A2Xtg9RkaANK_dNgyS8Me7pEiCdMAaU4IzgmaeIx2Hmn51TAEIqrwRH2g",
-  "requested_at": 1797249603.332934
+  "token": "aLluclizLRVELI4edvnEPvHuQGZ70GZz1bGa-JTMKG4gcXxvBW1f_nOMzB4gWoFhupuDom1hYyZplrm0GQmLFg",
+  "requested_at": 1797336003.561351
 }
