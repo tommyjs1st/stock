@@ -56,7 +56,7 @@ def page(title: str, active: str, body: str, extra_head: str = "", scripts: str 
 
 
 def region_tabs(screen: str, region=None) -> str:
-    """분석·추천 화면 위 "국내 | 미국 | 버핏 보유" 전환 탭.
+    """분석·추천 화면 위 "국내 | 미국" 전환 탭. 분석에는 "버핏 보유"가 추가됩니다.
     screen: 'analysis' / 'recommend', region: common.region.Region (None 이면 버핏 보유 화면)"""
     from common.region import REGIONS
     links = "".join(
@@ -64,7 +64,8 @@ def region_tabs(screen: str, region=None) -> str:
                                              esc(r.label))
         for r in REGIONS.values()
     )
-    links += '<a href="buffett.php"{}>버핏 보유</a>'.format(' class="on"' if region is None else "")
+    if screen == "analysis":  # 버핏 보유(13F 목록)는 분석 화면에서만 전환
+        links += '<a href="buffett.php"{}>버핏 보유</a>'.format(' class="on"' if region is None else "")
     return f'<nav class="region-tabs">{links}</nav>'
 
 
