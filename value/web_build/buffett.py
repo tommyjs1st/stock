@@ -2,6 +2,7 @@
 
 버크셔 해서웨이의 최근 13F(분기 보유 종목)와 직전 분기를 비교하고, 각 종목의 재무 상태(분석 화면과 같은 값)와
 버핏식 기준 통과 여부(미국 추천 결과)를 함께 보여 줍니다. 행을 누르면 기준별 통과 여부와 5년 재무가 펼쳐집니다.
+build_13f_page() 는 다른 기관(브리지워터 등, web_build/bridgewater.py)의 13F 화면에도 씁니다.
 """
 from __future__ import annotations
 
@@ -151,26 +152,35 @@ def _data(cik: str = BUFFETT_CIK) -> dict:
 
 
 def build(cik: str = BUFFETT_CIK) -> Path:
+    return build_13f_page(cik, "buffett.html", "버핏 보유 종목", "버크셔 해서웨이", "buffett")
+
+
+def build_13f_page(cik: str, filename: str, title: str, owner: str, tab: str, top_n: int = 0,
+                   scope_note: str = "미국 상장 주식만 담깁니다(해외 주식·비상장 자회사 제외)",
+                   extra_note: str = "") -> Path:
+    """기관 13F 보유 종목 화면. top_n 이 있으면 비중 상위 top_n 개만 먼저 보이고 '전체 보기'로 모두 표시"""
     data = _data(cik)
     m = data["meta"]
     if m:
-        caption = (f"버크셔 해서웨이가 SEC 에 낸 13F 보고서 · 기준 {m['period']} (분기 말, 공시 {m['filed']}) · "
-                   f"{m['count']}종목, 총 {m['total_m']:,}백만 달러"
+        caption = (f"{owner}가 SEC 에 낸 13F 보고서 · 기준 {m['period']} (분기 말, 공시 {m['filed']}) · "
+                   f"{m['count']:,}종목, 총 {m['total_m']:,}백만 달러"
                    + (f" · 직전 분기 {m['prev_period']}와 비교" if m.get("prev_period") else "")
-                   + " · 13F 는 분기가 끝나고 45일 안에 공개되며 미국 상장 주식만 담깁니다(해외 주식·비상장 자회사 제외) · "
+                   + f" · 13F 는 분기가 끝나고 45일 안에 공개되며 {scope_note} · "
+                   + extra_note +
                    "재무·기준은 분석·추천 화면과 같은 값 · 열 제목을 누르면 정렬, 행을 누르면 기준별 통과 여부와 5년 재무가 펼쳐집니다.")
     else:
         caption = "아직 13F 보고서를 받지 않았습니다. 미국 배치가 한 번 돌고 나면 채워집니다."
     links = "".join(f'<a class="ext" href="https://www.sec.gov/Archives/edgar/data/{int(cik)}/{a.replace("-", "")}/" '
                     f'target="_blank" rel="noopener noreferrer">원문 {esc(a)} ↗</a> ' for a in m.get("accessions", []))
     body = f"""
-{region_tabs("analysis", None)}
-<h1>버핏 보유 종목 <span class="muted" style="font-size:14px">버크셔 해서웨이 13F</span></h1>
+{region_tabs("analysis", None, tab)}
+<h1>{esc(title)} <span class="muted" style="font-size:14px">{esc(owner)} 13F</span></h1>
 <div class="caption">{esc(caption)} {links}</div>
-<p class="count" id="count"></p>
+<p class="count"><span id="count"></span>{' <label style="margin-left:12px"><input type="checkbox" id="showall"> 전체 보기</label>' if top_n else ''}</p>
 <div class="tablewrap"><table class="data" id="tbl"><thead></thead><tbody></tbody></table></div>
-<h2>직전 분기 대비 전량 매도</h2>
+{'<details><summary><b>직전 분기 대비 전량 매도</b> <span id="soldcnt" class="muted"></span></summary>' if top_n else '<h2>직전 분기 대비 전량 매도</h2>'}
 <div id="sold"></div>
+{'</details>' if top_n else ''}
 """
     script = f"""
 <script>
@@ -180,6 +190,7 @@ const DETAIL = {json_for_html(data["detail"])};
 const COLS = {json_for_html([{"k": k, "t": t, "type": ty, "h": h} for k, t, ty, h in COLUMNS])};
 const DROWS = {json_for_html([{"k": k, "t": t, "type": ty} for k, t, ty in detail_rows_for(US)])};
 const LABELS = {json_for_html(CRITERIA_LABELS)};
+const LIMIT = {int(top_n or 0)};
 </script>
 <script>
 (function() {{
@@ -244,8 +255,10 @@ const LABELS = {json_for_html(CRITERIA_LABELS)};
     return h + '</div>';
   }}
   const open = new Set();
+  const showAll = () => !LIMIT || ($('showall') && $('showall').checked);
+  const TOP = LIMIT ? new Set(ROWS.slice().sort((a, b) => (b.weight || 0) - (a.weight || 0)).slice(0, LIMIT)) : null;
   function render() {{
-    const view = ROWS.slice().sort((a, b) => {{
+    const view = ROWS.filter(r => showAll() || TOP.has(r)).sort((a, b) => {{
       const x = a[sortKey], y = b[sortKey];
       if (x === null || x === undefined) return 1;
       if (y === null || y === undefined) return -1;
@@ -253,7 +266,7 @@ const LABELS = {json_for_html(CRITERIA_LABELS)};
     }});
     document.querySelectorAll('#tbl thead th').forEach(th =>
       th.querySelector('.arrow').textContent = th.dataset.k === sortKey ? (sortDir > 0 ? '▲' : '▼') : '');
-    $('count').innerHTML = `<b>${{ROWS.length}}</b> 종목`;
+    $('count').innerHTML = `<b>${{ROWS.length.toLocaleString()}}</b> 종목` + (showAll() ? '' : ` 중 비중 상위 <b>${{view.length}}</b>개 표시`);
     const out = [];
     for (const r of view) {{
       const id = r.cusip + (r.put_call || '');
@@ -278,11 +291,13 @@ const LABELS = {json_for_html(CRITERIA_LABELS)};
     ? '<table class="mini"><tr><th>종목</th><th>티커</th><th>직전 분기 주식수</th><th>직전 평가액($M)</th></tr>' +
       SOLD.map(s => `<tr><td>${{escH(s.name)}}${{s.put_call ? ' ' + escH(s.put_call) : ''}}</td><td>${{escH(s.code || '-')}}</td><td>${{num(s.shares, 0)}}</td><td>${{num(s.value_m, 0)}}</td></tr>`).join('') + '</table>'
     : '<p class="muted">없음</p>';
+  if ($('soldcnt')) $('soldcnt').textContent = SOLD.length + '종목';
+  if ($('showall')) $('showall').addEventListener('change', render);
   render();
 }})();
 </script>
 """
-    return write_page("buffett.html", page("버핏 보유 종목", "buffett.html", body, scripts=script))
+    return write_page(filename, page(title, filename, body, scripts=script))
 
 
 if __name__ == "__main__":

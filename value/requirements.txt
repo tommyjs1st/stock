@@ -5,3 +5,4 @@ PyMySQL>=1.1
 PyYAML>=6.0
 requests>=2.31
 python-dotenv>=1.0
+openpyxl>=3.1

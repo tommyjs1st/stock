@@ -55,17 +55,22 @@ def page(title: str, active: str, body: str, extra_head: str = "", scripts: str 
 """
 
 
-def region_tabs(screen: str, region=None) -> str:
-    """분석·추천 화면 위 "국내 | 미국" 전환 탭. 분석에는 "버핏 보유"가 추가됩니다.
-    screen: 'analysis' / 'recommend', region: common.region.Region (None 이면 버핏 보유 화면)"""
+# 분석 화면 탭 뒤에 붙는 보유 종목 화면 (파일 이름, 탭 이름)
+HOLDING_TABS = [("buffett", "버핏 보유"), ("allweather", "올웨더"), ("bridgewater", "브리지워터")]
+
+
+def region_tabs(screen: str, region=None, holding: str = "buffett") -> str:
+    """분석·추천 화면 위 "국내 | 미국" 전환 탭. 분석에는 "버핏 보유 | 올웨더 | 브리지워터"가 추가됩니다.
+    screen: 'analysis' / 'recommend', region: common.region.Region (None 이면 보유 종목 화면, holding 이 선택된 탭)"""
     from common.region import REGIONS
     links = "".join(
         '<a href="{}{}.php"{}>{}</a>'.format(screen, r.suffix, ' class="on"' if region is not None and r.key == region.key else "",
                                              esc(r.label))
         for r in REGIONS.values()
     )
-    if screen == "analysis":  # 버핏 보유(13F 목록)는 분석 화면에서만 전환
-        links += '<a href="buffett.php"{}>버핏 보유</a>'.format(' class="on"' if region is None else "")
+    if screen == "analysis":  # 보유 종목 화면(버핏·올웨더·브리지워터)은 분석 화면에서만 전환
+        links += "".join('<a href="{}.php"{}>{}</a>'.format(k, ' class="on"' if region is None and k == holding else "", esc(label))
+                         for k, label in HOLDING_TABS)
     return f'<nav class="region-tabs">{links}</nav>'
 
 

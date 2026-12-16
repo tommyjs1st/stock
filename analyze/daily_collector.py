@@ -516,6 +516,7 @@ class DailyDataCollector:
             
             # 테이블 생성
             self.db_manager.create_tables()
+            self.db_manager.ensure_ma20_column()
             
             # 배치 시작 기록
             batch_id = self.db_manager.start_batch('DAILY_COLLECTION')
@@ -560,6 +561,15 @@ class DailyDataCollector:
                     self.logger.error(f"❌ {stock_name}({stock_code}) 처리 실패: {e}")
                     self.stats['fail_stocks'] += 1
                     continue
+            
+            # 이번에 수집한 기간의 20일 이동평균 계산·저장
+            ma_since = (datetime.now() - timedelta(days=self.data_days + 7)).date()
+            updated = self.db_manager.update_ma20(since=ma_since)
+            if updated >= 0:
+                self.db_manager.commit()
+                self.logger.info(f"📐 20일 이동평균 갱신: {updated}건")
+            else:
+                self.db_manager.rollback()
             
             # 결과 출력
             self.print_summary(start_time)

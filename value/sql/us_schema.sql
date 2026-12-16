@@ -175,7 +175,7 @@ CREATE TABLE IF NOT EXISTS vi_us_recommend_score (
     INDEX idx_vi_us_reco_date_score (base_date, total_score)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='미국 버핏식 추천 결과';
 
--- 기관 보유 종목 보고서 (SEC Form 13F). 지금은 버크셔 해서웨이(CIK 1067983)만 수집
+-- 기관 보유 종목 보고서 (SEC Form 13F). 버크셔 해서웨이(CIK 1067983) + config us.f13_extra_ciks (브리지워터 등)
 CREATE TABLE IF NOT EXISTS vi_us_13f_filing (
     accession       VARCHAR(25)  NOT NULL COMMENT 'SEC 접수번호',
     cik             VARCHAR(10)  NOT NULL COMMENT '제출 기관 CIK',
@@ -210,3 +210,34 @@ CREATE TABLE IF NOT EXISTS vi_us_cusip_map (
     updated_at  DATETIME    DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (cusip)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='CUSIP → 티커';
+
+-- ETF 분기 스냅샷 (지금은 SSGA 의 브리지워터 올웨더 ETF ALLW). batch/etf_holdings.py 가 분기에 한 번 저장
+CREATE TABLE IF NOT EXISTS vi_us_etf_snapshot (
+    fund             VARCHAR(10)  NOT NULL COMMENT 'ETF 티커 (예 ALLW)',
+    as_of            DATE         NOT NULL COMMENT '보유 내역 파일 기준일',
+    quarter          VARCHAR(7)   NULL COMMENT '스냅샷 분기 (직전 분기말이 속한 분기, 예 2026Q3). 분기 규칙 밖에서 받은 것은 NULL',
+    fund_name        VARCHAR(150) NULL,
+    exposure_json    TEXT         NULL COMMENT '자산군 노출 [{"asset_class":..,"pct":..}] (명목, 합계 100% 초과 가능)',
+    exposure_as_of   DATE         NULL COMMENT '노출 기준일',
+    exposure_source  VARCHAR(10)  NULL COMMENT 'page: 운용사 펀드 페이지 / holdings: 보유 내역 분류 합계로 대신함',
+    holdings_cnt     INT          NULL,
+    total_value      DECIMAL(20,2) NULL COMMENT '평가액 합계(달러)',
+    fetched_at       DATETIME     DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (fund, as_of),
+    INDEX idx_vi_us_etf_snap_q (fund, quarter)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='ETF 분기 스냅샷';
+
+CREATE TABLE IF NOT EXISTS vi_us_etf_holding (
+    fund             VARCHAR(10)  NOT NULL,
+    as_of            DATE         NOT NULL,
+    row_no           INT          NOT NULL COMMENT '파일의 행 순서',
+    name             VARCHAR(150) NULL,
+    ticker           VARCHAR(20)  NULL,
+    identifier       VARCHAR(20)  NULL COMMENT 'CUSIP/ISIN/SEDOL 중 파일에 있는 것',
+    asset_group      VARCHAR(20)  NULL COMMENT '주식 ETF / 물가연동채 / 국채·단기채 / 회사채 / 현금·MMF / 선물 / 통화 / 스왑·기타',
+    weight_pct       DECIMAL(12,6) NULL COMMENT '비중(%), 선물·스왑은 평가손익 기준',
+    market_value     DECIMAL(20,2) NULL COMMENT '평가액(달러)',
+    notional_value   DECIMAL(20,2) NULL COMMENT '명목가치(달러, 선물·스왑)',
+    shares_or_par    DECIMAL(24,4) NULL COMMENT '주식수 또는 액면',
+    PRIMARY KEY (fund, as_of, row_no)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='ETF 보유 내역';

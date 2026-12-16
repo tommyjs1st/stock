@@ -1,6 +1,7 @@
 """미국 주식(S&P 1500 + 버핏 보유 종목) 일단위 수집 배치
 
 0) 버크셔 해서웨이 13F(분기 보유 종목, 새 보고서가 있을 때만) → vi_us_13f_filing, vi_us_13f_holding, vi_us_cusip_map
+   + config us.f13_extra_ciks 의 기관(브리지워터 등) 13F: 화면용으로만 저장, 수집 대상 종목에는 넣지 않음
 1) 위키백과 S&P 500·400·600 목록 + 버핏 보유 종목 + SEC 거래소·CIK → vi_us_stock_master
 2) 한투 해외 현재가상세·기간별시세                    → vi_us_stock_daily (종가, 시총, 수익률)
    한투 해외지수(SPX)                                 → vi_us_index_return
@@ -12,6 +13,7 @@
   .venv/bin/python -m batch.collect_us                       # 전체
   .venv/bin/python -m batch.collect_us --tickers AAPL,KO,BRK.B   # 일부 종목만 (테스트)
   .venv/bin/python -m batch.collect_us --limit 20 --skip-sec
+  .venv/bin/python -m batch.collect_us --only-13f bridgewater    # 13F 만 (all / buffett / 기관 이름 / CIK)
 """
 from __future__ import annotations
 
@@ -463,20 +465,38 @@ def update_valuation(conn, base_date: date) -> None:
 
 
 # ---------------------------------------------------------------------- 0) 버핏 보유 종목 (13F)
-def collect_13f(conn, sec: SecClient, exch: dict, cfg: dict) -> str:
-    """새 13F 보고서가 있으면 저장하고, 티커를 모르는 CUSIP 은 찾아 둠. 실패해도 배치는 계속"""
-    cik = str(cfg.get("buffett_cik", BUFFETT_CIK)).zfill(10)
+def f13_targets(cfg: dict) -> list[tuple[str, str, bool]]:
+    """13F 를 받을 기관 [(이름, CIK, 버핏 여부)]. 버핏(buffett: true 일 때) + config us.f13_extra_ciks"""
+    out = []
+    if cfg.get("buffett", True):
+        out.append(("buffett", str(cfg.get("buffett_cik", BUFFETT_CIK)).zfill(10), True))
+    for name, cik in (cfg.get("f13_extra_ciks") or {}).items():
+        c = str(cik).zfill(10)
+        if c not in {x[1] for x in out}:
+            out.append((str(name), c, False))
+    return out
+
+
+def collect_13f(conn, sec: SecClient, exch: dict, cfg: dict, cik: str | None = None, label: str = "buffett",
+                main: bool = True, map_tickers: bool = True) -> str:
+    """새 13F 보고서가 있으면 저장하고, 티커를 모르는 CUSIP 은 찾아 둠. 실패해도 배치는 계속.
+    main=False(추가 기관)이면 최근 f13_extra_scan_limit 개 폴더만 보고, 기준 분기가 f13_extra_keep_days 안인 것만 저장"""
+    cik = str(cik or cfg.get("buffett_cik", BUFFETT_CIK)).zfill(10)
     seen_path = DATA_DIR / "sec" / f"13f_seen_{cik}.json"
     seen = sec13f.load_seen(seen_path)
     with conn.cursor() as cur:
         cur.execute("SELECT accession FROM vi_us_13f_filing WHERE cik=%s", (cik,))
         known = {r["accession"] for r in cur.fetchall()}
-    found = sec13f.find_new_filings(sec, cik, seen, int(cfg.get("f13_scan_limit", 150)))
+    scan = int(cfg.get("f13_scan_limit", 150) if main else cfg.get("f13_extra_scan_limit", 40))
+    oldest = None if main else date.today() - timedelta(days=int(cfg.get("f13_extra_keep_days", 400)))
+    found = sec13f.find_new_filings(sec, cik, seen, scan)
     saved = 0
     for f in sorted(found, key=lambda x: x["filed"] or ""):
         p = f["primary"]
         if f["accession"] in known or not p["period"]:
             continue
+        if oldest and p["period"] < oldest:
+            continue  # 추가 기관의 오래된 분기는 받지 않음
         try:
             xml = sec.get_bytes(f["info_url"])
             rows = sec13f.parse_infotable(xml, p["period"]) if xml else []
@@ -496,18 +516,24 @@ def collect_13f(conn, sec: SecClient, exch: dict, cfg: dict) -> str:
                 "shares": r["shares"], "value_usd": r["value_usd"]} for r in rows], ["accession", "cusip", "put_call"])
             conn.commit()
             saved += 1
-            log.info(f"[13F] {p['form_type']} {p['period']} 기준 {len(rows)}종목 저장 ({f['accession']})")
+            log.info(f"[13F] {label} {p['form_type']} {p['period']} 기준 {len(rows)}종목 저장 ({f['accession']})")
         except Exception as e:  # noqa: BLE001
             conn.rollback()
             seen.discard(f["folder"])  # 다음 배치에서 다시 시도
-            log.warning(f"[13F] {f['accession']} 저장 실패: {e}")
+            log.warning(f"[13F] {label} {f['accession']} 저장 실패: {e}")
     sec13f.save_seen(seen_path, seen)
-    mapped, unknown = map_cusips(conn, sec, exch, cfg)
-    note = f"13F 새 보고서 {saved}건" + (f", 티커 미확인 {len(unknown)}개" if unknown else "")
-    if unknown:
-        log.warning("[13F] 티커를 찾지 못한 CUSIP(config us.cusip_ticker 에 적어 주세요): "
-                    + ", ".join(f"{c} {n}" for c, n in unknown))
+    note = f"13F({label}) 새 보고서 {saved}건"
+    if map_tickers:
+        note += map_note(conn, sec, exch, cfg)
     return note
+
+
+def map_note(conn, sec: SecClient, exch: dict, cfg: dict) -> str:
+    mapped, unknown = map_cusips(conn, sec, exch, cfg)
+    if unknown:
+        log.warning(f"[13F] 티커를 찾지 못한 CUSIP {len(unknown)}개(config us.cusip_ticker 에 적어 주세요): "
+                    + ", ".join(f"{c} {n}" for c, n in unknown[:40]) + (" ..." if len(unknown) > 40 else ""))
+    return f", 티커 미확인 {len(unknown)}개" if unknown else ""
 
 
 def map_cusips(conn, sec: SecClient, exch: dict, cfg: dict) -> tuple[int, list[tuple[str, str]]]:
@@ -526,7 +552,8 @@ def map_cusips(conn, sec: SecClient, exch: dict, cfg: dict) -> tuple[int, list[t
         if r["cusip"] in overrides:
             result[r["cusip"]] = (overrides[r["cusip"]], "config")
     todo = [r for r in rows if r["cusip"] not in result]
-    figi = sec13f.openfigi_tickers([r["cusip"] for r in todo]) if todo and cfg.get("use_openfigi", True) else {}
+    figi = (sec13f.openfigi_tickers([r["cusip"] for r in todo], sleep_sec=float(cfg.get("openfigi_sleep_sec", 2.6)))
+            if todo and cfg.get("use_openfigi", True) else {})
     for c, t in figi.items():
         result[c] = (t, "openfigi")
     todo = [r for r in todo if r["cusip"] not in result]
@@ -546,6 +573,10 @@ def map_cusips(conn, sec: SecClient, exch: dict, cfg: dict) -> tuple[int, list[t
 
 
 # ---------------------------------------------------------------------- main
+class _Only13FDone(Exception):
+    """--only-13f: 13F 만 받고 나머지 단계는 건너뜀"""
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="미국 주식(S&P 1500 + 버핏 보유 종목) 일단위 수집 배치")
     parser.add_argument("--tickers", help="쉼표로 구분한 티커 (테스트용)")
@@ -553,6 +584,7 @@ def main() -> int:
     parser.add_argument("--skip-daily", action="store_true", help="한투 시세 생략")
     parser.add_argument("--skip-sec", action="store_true", help="SEC 재무 생략")
     parser.add_argument("--force-sec", action="store_true", help="SEC 재무를 주기와 상관없이 지금 다시 받기")
+    parser.add_argument("--only-13f", metavar="WHO", help="13F 만 받고 끝냄: all / buffett / config 기관 이름 / CIK")
     args = parser.parse_args()
 
     setup_logging()
@@ -564,7 +596,7 @@ def main() -> int:
     ensure_us_schema(conn)
     with conn.cursor() as cur:
         cur.execute("INSERT INTO vi_batch_log (batch_name, started_at, status) VALUES (%s, %s, 'running')",
-                    (BATCH_NAME, datetime.now()))
+                    (BATCH_NAME + ("_13f" if args.only_13f else ""), datetime.now()))
         batch_id = cur.lastrowid
     conn.commit()
     refresh_home()
@@ -583,13 +615,26 @@ def main() -> int:
                 exch = sec.ticker_exchange()
             except Exception as e:  # noqa: BLE001
                 log.warning(f"SEC 티커·거래소 목록 실패(거래소는 한투 조회로 확인): {e}")
-            if cfg.get("buffett", True) and not tickers:
-                try:
-                    notes.append(collect_13f(conn, sec, exch, cfg))
-                except Exception as e:  # noqa: BLE001
-                    conn.rollback()
-                    notes.append(f"13F 실패({type(e).__name__})")
-                    log.warning(f"[13F] 버핏 보유 종목 수집 실패(나머지는 계속): {e}")
+            if not tickers:
+                who = (args.only_13f or "all").lower()
+                targets = [x for x in f13_targets(cfg) if who in ("all", x[0].lower()) or who.lstrip("0") == x[1].lstrip("0")]
+                if args.only_13f and not targets and who.isdigit():
+                    targets = [(who, who.zfill(10), False)]
+                for label, cik, is_main in targets:
+                    try:
+                        notes.append(collect_13f(conn, sec, exch, cfg, cik, label, is_main, map_tickers=False))
+                    except Exception as e:  # noqa: BLE001
+                        conn.rollback()
+                        notes.append(f"13F({label}) 실패({type(e).__name__})")
+                        log.warning(f"[13F] {label} 보유 종목 수집 실패(나머지는 계속): {e}")
+                if targets:
+                    try:
+                        notes[-1] += map_note(conn, sec, exch, cfg)
+                    except Exception as e:  # noqa: BLE001
+                        conn.rollback()
+                        log.warning(f"[13F] 티커 찾기 실패(다음 배치에서 다시): {e}")
+        if args.only_13f:
+            raise _Only13FDone
         stocks = build_universe(conn, sec, exch, cfg, tickers, args.limit)
         total = len(stocks)
         log.info(f"대상 종목: {total}개")
@@ -614,6 +659,8 @@ def main() -> int:
             bd = (cur.fetchone() or {}).get("bd")
         if bd:
             update_valuation(conn, bd)
+        status = "done"
+    except _Only13FDone:
         status = "done"
     except Exception as e:  # noqa: BLE001
         notes.append(f"{type(e).__name__}: {e}")

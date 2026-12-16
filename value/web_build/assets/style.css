@@ -55,3 +55,14 @@ tr.running-row td { background:#f0f6ff; }
 .region-tabs a { padding:8px 18px; text-decoration:none; color:var(--muted); font-weight:700; border-bottom:3px solid transparent; margin-bottom:-2px; }
 .region-tabs a.on { color:var(--accent); border-bottom-color:var(--accent); }
 .region-tabs a:hover { color:var(--accent); }
+
+/* 올웨더 화면: 자산군 노출 막대, 분류 묶음 행 */
+.expo { max-width:760px; }
+.expo-row { display:flex; align-items:center; gap:10px; margin:6px 0; }
+.expo-lbl { flex:0 0 260px; }
+.expo-bar { flex:1; height:16px; background:var(--soft); border:1px solid var(--line); border-radius:3px; overflow:hidden; }
+.expo-bar span { display:block; height:100%; background:var(--accent); }
+.expo-val { flex:0 0 60px; text-align:right; font-variant-numeric: tabular-nums; }
+.expo-prev { flex:0 0 90px; font-size:12px; }
+table.data.aw th { cursor:default; }
+table.data tr.grp td { background:var(--soft); }

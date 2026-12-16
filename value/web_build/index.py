@@ -10,7 +10,8 @@ from web_build.common import esc, page, write_page
 
 
 BATCH_NAMES = {"value_collect": "수집", "value_recommend": "추천",
-               "value_collect_us": "미국 수집", "value_recommend_us": "미국 추천"}
+               "value_collect_us": "미국 수집", "value_recommend_us": "미국 추천",
+               "value_collect_us_13f": "미국 13F"}
 STATUS = {"done": ("완료", ""), "failed": ("실패", "neg"), "running": ("진행 중", "running")}
 STALE_HOURS = 6  # 이보다 오래 running 이면 중단된 것으로 봄
 
@@ -52,7 +53,7 @@ def build() -> Path:
                  f'<tbody>{"".join(rows)}</tbody></table></div>')
     body = f"""
 <h1>가치투자 종목 발굴</h1>
-<p>워런 버핏식 가치투자 관점으로 국내 주식(코스피·코스닥)과 미국 주식(S&amp;P 500·400·600)을 살펴봅니다. 데이터는 매일 배치로 갱신되며, 분석·추천 화면 위 "국내 | 미국" 탭으로 전환하며, 분석 화면에는 "버핏 보유" 탭이 더 있습니다. <a href="buffett.php">버핏 보유 종목</a>은 버크셔 해서웨이의 분기 13F 보고서 기준입니다.</p>
+<p>워런 버핏식 가치투자 관점으로 국내 주식(코스피·코스닥)과 미국 주식(S&amp;P 500·400·600)을 살펴봅니다. 데이터는 매일 배치로 갱신되며, 분석·추천 화면 위 "국내 | 미국" 탭으로 전환하며, 분석 화면에는 "버핏 보유·올웨더·브리지워터" 탭이 더 있습니다. <a href="buffett.php">버핏 보유 종목</a>은 버크셔 해서웨이의 분기 13F 보고서 기준입니다. <a href="allweather.php">올웨더</a>는 브리지워터 올웨더 ETF(ALLW)의 자산군 노출과 보유 내역(분기마다 갱신), <a href="bridgewater.php">브리지워터</a>는 브리지워터 어소시에이츠의 13F 주식 보유 종목입니다.</p>
 <ul>
   <li><a href="analysis.php"><b>분석</b></a>: 종목별 PER, PBR, ROE, 부채비율, 현금흐름, 수익률 표</li>
   <li><a href="recommend.php"><b>추천</b></a>: 버핏식 기준으로 걸러낸 종목</li>

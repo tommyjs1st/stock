@@ -1,4 +1,4 @@
-"""기관 보유 종목 보고서(SEC Form 13F) 수집: 버크셔 해서웨이(버핏) 보유 종목
+"""기관 보유 종목 보고서(SEC Form 13F) 수집: 버크셔 해서웨이(버핏) + config us.f13_extra_ciks(브리지워터 등)
 
 - SEC 공시 보관소(www.sec.gov/Archives, companyfacts.zip 과 같은 경로)의 회사 폴더 목록에서
   아직 확인하지 않은 공시 폴더만 열어 13F-HR(정정 13F-HR/A 포함)을 찾습니다.
@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 import xml.etree.ElementTree as ET
 from datetime import date, datetime
 from pathlib import Path
@@ -143,17 +144,24 @@ def norm_name(s: str | None) -> str:
     return " ".join(_SUFFIX.sub(" ", s).split())
 
 
-def openfigi_tickers(cusips: list[str], timeout: int = 30) -> dict[str, str]:
-    """OpenFIGI 로 CUSIP → 미국 티커 (키 없이 요청당 10개). 실패하면 받은 데까지만"""
+def openfigi_tickers(cusips: list[str], timeout: int = 30, sleep_sec: float = 0.0) -> dict[str, str]:
+    """OpenFIGI 로 CUSIP → 미국 티커 (키 없이 요청당 10개, 분당 25회). 실패하면 받은 데까지만.
+    sleep_sec: 요청 사이 대기(초). 한도 초과(429)면 1분 쉬고 한 번 더 시도"""
     out: dict[str, str] = {}
     for i in range(0, len(cusips), 10):
         chunk = cusips[i:i + 10]
         body = [{"idType": "ID_CUSIP", "idValue": c, "exchCode": "US"} for c in chunk]
+        if i and sleep_sec:
+            time.sleep(sleep_sec)
         try:
             res = requests.post(OPENFIGI_URL, json=body, timeout=timeout,
                                 headers={"Content-Type": "application/json"})
             if res.status_code == 429:
-                log.warning("[13F] OpenFIGI 요청 한도 초과: 남은 CUSIP 은 다음 배치에서 다시 찾습니다")
+                time.sleep(61)
+                res = requests.post(OPENFIGI_URL, json=body, timeout=timeout,
+                                    headers={"Content-Type": "application/json"})
+            if res.status_code == 429:
+                log.warning(f"[13F] OpenFIGI 요청 한도 초과: 남은 CUSIP {len(cusips) - i}개는 다음 배치에서 다시 찾습니다")
                 break
             res.raise_for_status()
             for c, r in zip(chunk, res.json()):

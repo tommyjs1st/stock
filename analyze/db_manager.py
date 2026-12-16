@@ -109,6 +109,7 @@ class DBManager:
                 individual_buy_qty BIGINT COMMENT '개인 매수량',
                 individual_sell_qty BIGINT COMMENT '개인 매도량',
                 individual_net_qty BIGINT COMMENT '개인 순매수량',
+                ma20 DECIMAL(14,2) COMMENT '20일 이동평균(종가, 20거래일 미만이면 NULL)',
                 market_cap BIGINT COMMENT '시가총액',
                 prev_day_diff INT COMMENT '전일대비',
                 prev_day_diff_sign CHAR(1) COMMENT '전일대비부호',
@@ -356,6 +357,52 @@ class DBManager:
         except Exception as e:
             self.logger.error(f"❌ 펀더멘털 데이터 조회 실패 ({stock_code}): {e}")
             return None
+
+    def ensure_ma20_column(self) -> bool:
+        """daily_stock_prices에 ma20 컬럼이 없으면 추가 (기존 테이블 대응)"""
+        try:
+            self.cursor.execute(
+                "ALTER TABLE daily_stock_prices ADD COLUMN IF NOT EXISTS "
+                "ma20 DECIMAL(14,2) NULL COMMENT '20일 이동평균(종가, 20거래일 미만이면 NULL)'"
+            )
+            return True
+        except Exception as e:
+            self.logger.error(f"❌ ma20 컬럼 추가 실패: {e}")
+            return False
+
+    def update_ma20(self, since: Optional[date] = None) -> int:
+        """저장된 종가로 20일 이동평균 계산 (since 이후 날짜만 갱신, None이면 전체)
+
+        종목별로 DB에 저장된 직전 20거래일 종가의 평균이며, 20일치가 없으면 NULL입니다.
+        계산에 필요한 이전 데이터는 since보다 60일 앞부터 읽습니다.
+        """
+        try:
+            lookback = ""
+            params = []
+            if since:
+                lookback = "WHERE trade_date >= DATE_SUB(%s, INTERVAL 60 DAY)"
+                params.append(since)
+            sql = f"""
+            UPDATE daily_stock_prices p
+            JOIN (
+                SELECT stock_code, trade_date,
+                       AVG(close_price) OVER w AS avg20,
+                       COUNT(*) OVER w AS cnt
+                FROM daily_stock_prices
+                {lookback}
+                WINDOW w AS (PARTITION BY stock_code ORDER BY trade_date
+                             ROWS BETWEEN 19 PRECEDING AND CURRENT ROW)
+            ) t ON t.stock_code = p.stock_code AND t.trade_date = p.trade_date
+            SET p.ma20 = IF(t.cnt >= 20, t.avg20, NULL)
+            """
+            if since:
+                sql += " WHERE p.trade_date >= %s"
+                params.append(since)
+            self.cursor.execute(sql, params)
+            return self.cursor.rowcount
+        except Exception as e:
+            self.logger.error(f"❌ 20일 이동평균 계산 실패: {e}")
+            return -1
 
     def bulk_insert_daily_prices(self, data_list: List[Dict[str, Any]]) -> tuple:
         """일봉 데이터 대량 삽입 (투자자별 매매 데이터 포함)"""

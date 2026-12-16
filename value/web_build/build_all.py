@@ -19,7 +19,8 @@ from web_build.common import PRIVATE_DIR, WEB_DIR
 
 PAGES = ["web_build.index", "web_build.analysis", "web_build.recommend",
          "web_build.analysis_us", "web_build.recommend_us",  # 미국(S&P 1500) 화면
-         "web_build.buffett"]  # 버핏 보유 종목(버크셔 13F)
+         "web_build.buffett",  # 버핏 보유 종목(버크셔 13F)
+         "web_build.allweather", "web_build.bridgewater"]  # 올웨더 ETF(ALLW) 보유 내역, 브리지워터 13F
 
 log = logging.getLogger("value.web")
 
