@@ -13,6 +13,7 @@ import logging
 import os
 import time
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pandas as pd
 
@@ -37,6 +38,13 @@ class Replay:
         self.fetcher.get_daily_price_data_with_realtime = self.daily_from_api
         self.fetcher.get_foreign_netbuy_trend_from_db = self.foreign_from_db
         self.fetcher.get_foreign_netbuy_trend = self.foreign_from_api
+        if self.db is not None:
+            # main.py의 쌍끌이 판정도 재현 날짜 이전 데이터만 보게 함
+            analyzer.db_manager = SimpleNamespace(get_daily_prices=self.investor_from_db)
+
+    def investor_from_db(self, code, days=15):
+        # 18:20에는 당일 수급이 아직 DB에 없음 (수집은 21:00)
+        return [r for r in self.window(code, days) if r["stck_bsop_date"] < self.day]
 
     def db_rows(self, code):
         if code not in self.rows:

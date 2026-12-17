@@ -24,6 +24,9 @@ from enhanced_technical_indicators import (
 
 load_dotenv()
 
+# 외국인·기관 쌍끌이 종목의 순위 점수 배수 (통과 여부와 등급은 원점수 기준)
+DUAL_BUY_WEIGHT = 1.5
+
 class EnhancedStockAnalyzer:
     """강화된 주식 분석 메인 클래스 - 절대조건 필터링"""
 
@@ -80,6 +83,24 @@ class EnhancedStockAnalyzer:
             self.logger.info("💡 PyYAML 미설치 - API로 일봉 데이터 조회")
         except Exception as e:
             self.logger.warning(f"⚠️ 로컬 DB 설정 실패: {e} - API로 일봉 데이터 조회")
+
+    def _is_dual_buying(self, code):
+        """최근 3거래일 외국인·기관 순매수 합계가 모두 플러스인지"""
+        if not self.use_local_db:
+            return False
+        try:
+            rows = self.db_manager.get_daily_prices(code, days=15) or []
+            valid = [r for r in rows
+                     if r['foreign_net_qty'] is not None
+                     and r['institution_net_qty'] is not None
+                     and (r['foreign_net_qty'] or r['institution_net_qty'])]
+            last3 = valid[-3:]
+            return (len(last3) == 3
+                    and sum(r['foreign_net_qty'] for r in last3) > 0
+                    and sum(r['institution_net_qty'] for r in last3) > 0)
+        except Exception as e:
+            self.logger.warning(f"⚠️ {code} 쌍끌이 확인 실패: {e}")
+            return False
 
     def _init_signal_lists(self):
         """개별 신호별 종목 리스트 초기화"""
@@ -224,6 +245,13 @@ class EnhancedStockAnalyzer:
                 "filter_reason": filter_reason
             }
             self._classify_multi_signal_stock_filtered(stock_info)
+
+            # 쌍끌이 가중치: 등급 분류(원점수) 이후, 순위 점수에만 적용
+            dual = score >= self.min_score_for_messaging and self._is_dual_buying(code)
+            rank_score = score * DUAL_BUY_WEIGHT if dual else score
+            stock_info["score"] = rank_score
+            if dual:
+                stock_info["signals"] = active_signals + ["🤝쌍끌이"]
             
             # 🔥 버그 수정 2: _record_signal_combination을 인라인 코드로 교체
             # 신호 조합 패턴 분석 (3점 이상)
@@ -238,8 +266,10 @@ class EnhancedStockAnalyzer:
                 self.backtest_candidates.append({
                     "code": code,
                     "name": name,
-                    "score": score,
-                    "signals": active_signals,
+                    "score": rank_score,
+                    "base_score": score,
+                    "dual_buying": dual,
+                    "signals": stock_info["signals"],
                     "price": current_price,
                     "volume": volume,
                     "foreign_netbuy": foreign_netbuy_list,

@@ -2,8 +2,8 @@
 
 # 급락 매수 전략 alias 설정 스크립트 (zsh용)
 
-TRADING_DIR="/Users/jsshin/RESTAPI/trading_system"
-ANALYZE_DIR="/Users/jsshin/RESTAPI/analyze"
+TRADING_DIR="/Volumes/SSD/RESTAPI/trading_system"
+ANALYZE_DIR="/Volumes/SSD/RESTAPI/analyze"
 
 echo "🔧 급락 매수 전략 alias 설정 중..."
 
@@ -23,10 +23,10 @@ sed -i.bak '/# 급락 매수 전략 alias/,/# 급락 매수 전략 끝/d' "$ZSHR
 cat >> "$ZSHRC" << 'EOF'
 
 # 급락 매수 전략 alias
-alias 급락매수="cd /Users/jsshin/RESTAPI/trading_system && python3 sharp_decline_trader.py"
-alias 급락테스트="cd /Users/jsshin/RESTAPI/trading_system && python3 sharp_decline_trader.py --dry-run"
-alias 급락설정확인="cd /Users/jsshin/RESTAPI/trading_system && python3 test_sharp_decline.py"
-alias 전일종가수집="cd /Users/jsshin/RESTAPI/analyze && python daily_collector.py --daily"
+alias 급락매수="cd /Volumes/SSD/RESTAPI/trading_system && python3 sharp_decline_trader.py"
+alias 급락테스트="cd /Volumes/SSD/RESTAPI/trading_system && python3 sharp_decline_trader.py --dry-run"
+alias 급락설정확인="cd /Volumes/SSD/RESTAPI/trading_system && python3 test_sharp_decline.py"
+alias 전일종가수집="cd /Volumes/SSD/RESTAPI/analyze && python daily_collector.py --daily"
 # 급락 매수 전략 끝
 EOF
 

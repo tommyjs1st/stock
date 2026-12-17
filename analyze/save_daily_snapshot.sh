@@ -2,7 +2,7 @@
 # backfill_snapshot.sh
 # 사용법: bash backfill_snapshot.sh
 
-ANALYZE_DIR="/Users/jsshin/RESTAPI/analyze"
+ANALYZE_DIR="/Volumes/SSD/RESTAPI/analyze"
 PYTHON="/Volumes/SSD/RESTAPI/venv311/bin/python3"
 
 cd "$ANALYZE_DIR"

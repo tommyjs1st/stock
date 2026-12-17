@@ -1,7 +1,7 @@
 import urllib.request, json, os
 from dotenv import load_dotenv
 
-load_dotenv('/Users/jsshin/RESTAPI/.env')
+load_dotenv('/Volumes/SSD/RESTAPI/.env')
 
 webhook_url = os.getenv('DISCORD_WEBHOOK_URL3')
 message = (

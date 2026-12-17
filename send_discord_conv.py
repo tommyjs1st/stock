@@ -1,5 +1,5 @@
 import sys
-sys.path.insert(0, '/Users/jsshin/RESTAPI')
+sys.path.insert(0, '/Volumes/SSD/RESTAPI')
 from analyze.utils import send_discord_message
 
 webhook_url = 'https://discord.com/api/webhooks/1392715031149285420/cnDqqfbTc_dRrKSY2ZSlpznjXGVQLMBLn4cJ6CfriiGdkvX1Ly7WsjXLlPJJUdkcy1En'

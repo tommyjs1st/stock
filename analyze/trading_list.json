@@ -1,54 +1,5 @@
 [
   {
-    "code": "035250",
-    "name": "강원랜드",
-    "score": 4,
-    "signals": [
-      "볼린저밴드복귀",
-      "RSI매수신호",
-      "볼린저밴드내위치",
-      "외국인강력매수"
-    ],
-    "price": 13270.0,
-    "volume": 21353,
-    "foreign_netbuy": [
-      710489,
-      240536,
-      102055
-    ],
-    "filter_status": "절대조건통과",
-    "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-12-16 09:21:24",
-    "saved_at": "2026-12-16T09:22:39.284739",
-    "absolute_filter_applied": true,
-    "ma5_below_ma20_confirmed": true,
-    "foreign_selling_excluded": true
-  },
-  {
-    "code": "005830",
-    "name": "DB손해보험",
-    "score": 3,
-    "signals": [
-      "볼린저밴드복귀",
-      "RSI매수신호",
-      "볼린저밴드내위치"
-    ],
-    "price": 151300.0,
-    "volume": 21503,
-    "foreign_netbuy": [
-      319789,
-      33917,
-      -115453
-    ],
-    "filter_status": "절대조건통과",
-    "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-12-16 09:20:31",
-    "saved_at": "2026-12-16T09:22:39.284752",
-    "absolute_filter_applied": true,
-    "ma5_below_ma20_confirmed": true,
-    "foreign_selling_excluded": true
-  },
-  {
     "code": "032640",
     "name": "LG유플러스",
     "score": 3,
@@ -57,65 +8,65 @@
       "볼린저밴드내위치",
       "외국인강력매수"
     ],
-    "price": 14770.0,
-    "volume": 43150,
+    "price": 14610.0,
+    "volume": 64096,
     "foreign_netbuy": [
+      178015,
       525317,
-      139222,
-      385217
+      139222
     ],
     "filter_status": "절대조건통과",
     "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-12-16 09:20:51",
-    "saved_at": "2026-12-16T09:22:39.284756",
+    "analysis_date": "2026-12-17 09:21:07",
+    "saved_at": "2026-12-17T09:23:35.816699",
     "absolute_filter_applied": true,
     "ma5_below_ma20_confirmed": true,
     "foreign_selling_excluded": true
   },
   {
-    "code": "214450",
-    "name": "파마리서치",
+    "code": "175330",
+    "name": "JB금융지주",
     "score": 3,
     "signals": [
       "RSI매수신호",
       "볼린저밴드내위치",
       "외국인강력매수"
     ],
-    "price": 243500.0,
-    "volume": 2938,
+    "price": 22500.0,
+    "volume": 29878,
     "foreign_netbuy": [
-      3367,
-      11864,
-      9637
+      37220,
+      731888,
+      394202
     ],
     "filter_status": "절대조건통과",
     "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-12-16 09:21:29",
-    "saved_at": "2026-12-16T09:22:39.284759",
+    "analysis_date": "2026-12-17 09:21:16",
+    "saved_at": "2026-12-17T09:23:35.816730",
     "absolute_filter_applied": true,
     "ma5_below_ma20_confirmed": true,
     "foreign_selling_excluded": true
   },
   {
-    "code": "087010",
-    "name": "펩트론",
+    "code": "039200",
+    "name": "오스코텍",
     "score": 3,
     "signals": [
       "MACD돌파직전",
       "볼린저밴드내위치",
       "외국인강력매수"
     ],
-    "price": 80000.0,
-    "volume": 30839,
+    "price": 30900.0,
+    "volume": 8432,
     "foreign_netbuy": [
-      1510,
-      132589,
-      34942
+      724,
+      3926,
+      76439
     ],
     "filter_status": "절대조건통과",
     "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-12-16 09:21:53",
-    "saved_at": "2026-12-16T09:22:39.284762",
+    "analysis_date": "2026-12-17 09:23:17",
+    "saved_at": "2026-12-17T09:23:35.816734",
     "absolute_filter_applied": true,
     "ma5_below_ma20_confirmed": true,
     "foreign_selling_excluded": true
