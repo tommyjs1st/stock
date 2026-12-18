@@ -1,72 +1,54 @@
 [
   {
-    "code": "032640",
-    "name": "LG유플러스",
+    "code": "111770",
+    "name": "영원무역",
     "score": 3,
+    "base_score": 3,
+    "dual_buying": false,
     "signals": [
+      "볼린저밴드복귀",
       "RSI매수신호",
-      "볼린저밴드내위치",
-      "외국인강력매수"
+      "볼린저밴드내위치"
     ],
-    "price": 14610.0,
-    "volume": 64096,
+    "price": 65000.0,
+    "volume": 4849,
     "foreign_netbuy": [
-      178015,
-      525317,
-      139222
+      4172,
+      1237,
+      -19299,
+      8308
     ],
     "filter_status": "절대조건통과",
     "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-12-17 09:21:07",
-    "saved_at": "2026-12-17T09:23:35.816699",
+    "analysis_date": "2026-12-18 09:28:32",
+    "saved_at": "2026-12-18T09:29:44.486729",
     "absolute_filter_applied": true,
     "ma5_below_ma20_confirmed": true,
     "foreign_selling_excluded": true
   },
   {
-    "code": "175330",
-    "name": "JB금융지주",
+    "code": "214450",
+    "name": "파마리서치",
     "score": 3,
+    "base_score": 3,
+    "dual_buying": false,
     "signals": [
-      "RSI매수신호",
+      "볼린저밴드복귀",
       "볼린저밴드내위치",
       "외국인강력매수"
     ],
-    "price": 22500.0,
-    "volume": 29878,
+    "price": 231000.0,
+    "volume": 5081,
     "foreign_netbuy": [
-      37220,
-      731888,
-      394202
+      7037,
+      6357,
+      3367,
+      11864
     ],
     "filter_status": "절대조건통과",
     "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-12-17 09:21:16",
-    "saved_at": "2026-12-17T09:23:35.816730",
-    "absolute_filter_applied": true,
-    "ma5_below_ma20_confirmed": true,
-    "foreign_selling_excluded": true
-  },
-  {
-    "code": "039200",
-    "name": "오스코텍",
-    "score": 3,
-    "signals": [
-      "MACD돌파직전",
-      "볼린저밴드내위치",
-      "외국인강력매수"
-    ],
-    "price": 30900.0,
-    "volume": 8432,
-    "foreign_netbuy": [
-      724,
-      3926,
-      76439
-    ],
-    "filter_status": "절대조건통과",
-    "filter_reason": "절대조건 모두 통과",
-    "analysis_date": "2026-12-17 09:23:17",
-    "saved_at": "2026-12-17T09:23:35.816734",
+    "analysis_date": "2026-12-18 09:28:40",
+    "saved_at": "2026-12-18T09:29:44.486753",
     "absolute_filter_applied": true,
     "ma5_below_ma20_confirmed": true,
     "foreign_selling_excluded": true
